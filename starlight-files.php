@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.6.0
+ * Version: 2.6.1
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -350,7 +350,7 @@ function slf_output_frontend_css() {
       .slf-minimal-date { font-family: monospace; color: #475569; font-size: 0.9rem; }
       @media (max-width: 720px) {
         .hf-docs-controls { flex-direction: column; align-items: stretch; }
-        .hf-docs-search { width: 100%; box-sizing: border-box; }
+        .hf-docs-search { flex: 0 0 auto !important; width: 100%; height: 42px !important; box-sizing: border-box; }
         .hf-docs-table, .hf-docs-table tbody, .hf-docs-table tr, .hf-docs-table td { display: block; width: 100%; box-sizing: border-box; }
         .hf-docs-table { border: 0; background: transparent; }
         .hf-docs-table thead { display: none; }
