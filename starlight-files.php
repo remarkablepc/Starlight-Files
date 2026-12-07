@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.4.0
+ * Version: 2.5.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -340,6 +340,16 @@ function slf_output_frontend_css() {
       .slf-minimal li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 11px 4px; border-bottom: 1px solid #e2e8f0; }
       .slf-minimal-left { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
       .slf-minimal-date { font-family: monospace; color: #475569; font-size: 0.9rem; }
+      @media (max-width: 720px) {
+        .hf-docs-controls { flex-direction: column; align-items: stretch; }
+        .hf-docs-search { width: 100%; box-sizing: border-box; }
+        .hf-docs-table, .hf-docs-table tbody, .hf-docs-table tr, .hf-docs-table td { display: block; width: 100%; box-sizing: border-box; }
+        .hf-docs-table { border: 0; background: transparent; }
+        .hf-docs-table thead { display: none; }
+        .hf-docs-table tr { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; background: #ffffff; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04); }
+        .hf-docs-table td { border: 0; padding: 4px 0; }
+        .hf-doc-dl { display: block; text-align: center; margin-top: 8px; padding: 9px 14px; }
+      }
       <?php if (!empty($s['custom_css'])) echo wp_strip_all_tags($s['custom_css']); ?>
     </style>
     <?php
@@ -1010,7 +1020,7 @@ function slf_render_admin_page() {
         <span style="color:#64748b;font-size:12px;">Comma-separated. Supports * or % wildcards and optional source prefix (e.g. G:*Draft*).</span>
       </form>
 
-      <form method="post" id="slfBulkTableForm">
+      <form method="post" id="slfBulkTableForm" style="overflow-x:auto;">
         <?php wp_nonce_field('slf_list_bulk'); ?>
         <table class="widefat striped" id="slfAdminTable">
           <thead>
