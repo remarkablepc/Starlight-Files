@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.5.0
+ * Version: 2.6.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -48,6 +48,10 @@ function slf_get_settings() {
     if (!isset($s['exclude_rules']))    $s['exclude_rules'] = '';
     if (!isset($s['folder_infer_cat'])) $s['folder_infer_cat'] = 1;
     if (!isset($s['theme']))            $s['theme'] = 'table';
+    if (!isset($s['accent_color']))     $s['accent_color'] = '#15803d';
+    if (!isset($s['card_bg']))          $s['card_bg'] = '#ffffff';
+    if (!isset($s['text_color']))       $s['text_color'] = '#1e293b';
+    if (!isset($s['border_radius']))    $s['border_radius'] = '10px';
     if (!isset($s['custom_css']))       $s['custom_css'] = '';
     if (!isset($s['sync_freq']))        $s['sync_freq'] = 'hourly';
     return $s;
@@ -318,21 +322,25 @@ function slf_get_files($include_hidden = false) {
 }
 
 function slf_output_frontend_css() {
-    $s = slf_get_settings();
+    $s      = slf_get_settings();
+    $accent = esc_attr($s['accent_color'] ?: '#15803d');
+    $bg     = esc_attr($s['card_bg'] ?: '#ffffff');
+    $txt    = esc_attr($s['text_color'] ?: '#1e293b');
+    $rad    = esc_attr($s['border_radius'] ?: '10px');
     ?>
     <style id="starlight-files-css">
       .hf-docs-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0 20px; }
       .hf-docs-search { flex: 1 1 260px; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.98rem; background: #fff; }
       .hf-docs-filters { display: flex; flex-wrap: wrap; gap: 8px; }
-      .hf-filter-btn { padding: 8px 16px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f3d2e; border-radius: 999px; cursor: pointer; font-weight: 600; font-size: 0.9rem; }
-      .hf-filter-btn.active { background: #0f3d2e; color: #ffffff; border-color: #0f3d2e; }
-      .hf-docs-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+      .hf-filter-btn { padding: 8px 16px; border: 1px solid #cbd5e1; background: #f8fafc; color: <?php echo $txt; ?>; border-radius: 999px; cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+      .hf-filter-btn.active { background: <?php echo $accent; ?>; color: #ffffff; border-color: <?php echo $accent; ?>; }
+      .hf-docs-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: <?php echo $bg; ?>; color: <?php echo $txt; ?>; border: 1px solid #e2e8f0; border-radius: <?php echo $rad; ?>; overflow: hidden; }
       .hf-docs-table th, .hf-docs-table td { padding: 13px 16px; text-align: left; border-bottom: 1px solid #e2e8f0; }
-      .hf-docs-table th { background: #f1f5f9; color: #0f3d2e; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
-      .hf-doc-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #ecfdf5; color: #15803d; }
-      .hf-doc-dl { display: inline-block; padding: 6px 14px; background: #15803d; color: #ffffff !important; border-radius: 6px; text-decoration: none !important; font-size: 0.85rem; font-weight: 600; }
+      .hf-docs-table th { background: #f1f5f9; color: <?php echo $txt; ?>; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+      .hf-doc-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #ecfdf5; color: <?php echo $accent; ?>; }
+      .hf-doc-dl { display: inline-block; padding: 6px 14px; background: <?php echo $accent; ?>; color: #ffffff !important; border-radius: 6px; text-decoration: none !important; font-size: 0.85rem; font-weight: 600; }
       .slf-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-top: 14px; }
-      .slf-card { background: #ffffff; border: 1px solid #e2e8f0; border-top: 4px solid #15803d; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; }
+      .slf-card { background: <?php echo $bg; ?>; color: <?php echo $txt; ?>; border: 1px solid #e2e8f0; border-top: 4px solid <?php echo $accent; ?>; border-radius: <?php echo $rad; ?>; padding: 18px; display: flex; flex-direction: column; }
       .slf-card-meta { font-size: 0.82rem; color: #64748b; margin-bottom: 6px; }
       .slf-card h4 { margin: 0 0 10px; color: #0f3d2e; font-size: 1.05rem; flex-grow: 1; }
       .slf-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
@@ -649,6 +657,10 @@ function slf_render_settings_page() {
         $settings['sync_freq']        = sanitize_key($_POST['sync_freq'] ?? 'hourly');
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
         $settings['theme']            = sanitize_key($_POST['theme'] ?? 'table');
+        $settings['accent_color']     = sanitize_hex_color($_POST['accent_color'] ?? '#15803d') ?: '#15803d';
+        $settings['card_bg']          = sanitize_hex_color($_POST['card_bg'] ?? '#ffffff') ?: '#ffffff';
+        $settings['text_color']       = sanitize_hex_color($_POST['text_color'] ?? '#1e293b') ?: '#1e293b';
+        $settings['border_radius']    = sanitize_text_field($_POST['border_radius'] ?? '10px');
         $settings['custom_css']       = wp_strip_all_tags(wp_unslash($_POST['custom_css'] ?? ''));
         $settings['last_sync']        = current_time('mysql');
         update_option(SLF_SETTINGS_KEY, $settings);
@@ -734,6 +746,12 @@ function slf_render_settings_page() {
               <option value="daily" <?php selected($settings['sync_freq'], 'daily'); ?>>Daily</option>
               <option value="manual" <?php selected($settings['sync_freq'], 'manual'); ?>>Manual Only</option>
             </select>
+          </p>
+          <p style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;">
+            <label><strong>Accent:</strong> <input type="color" name="accent_color" value="<?php echo esc_attr($settings['accent_color']); ?>"></label>
+            <label><strong>Card BG:</strong> <input type="color" name="card_bg" value="<?php echo esc_attr($settings['card_bg']); ?>"></label>
+            <label><strong>Text:</strong> <input type="color" name="text_color" value="<?php echo esc_attr($settings['text_color']); ?>"></label>
+            <label><strong>Radius:</strong> <input type="text" name="border_radius" value="<?php echo esc_attr($settings['border_radius']); ?>" style="width:70px;"></label>
           </p>
           <p>
             <label><strong>Custom CSS:</strong></label><br>
@@ -1125,3 +1143,31 @@ function slf_render_admin_page() {
     </div>
     <?php
 }
+
+// Lightweight GitHub Releases Updater (remarkablepc/Starlight-Files)
+add_filter('pre_set_site_transient_update_plugins', function ($transient) {
+    if (empty($transient->checked)) return $transient;
+    $plugin_file = plugin_basename(__FILE__);
+    $cur_ver     = $transient->checked[$plugin_file] ?? '2.6.0';
+    $rel         = get_transient('slf_gh_release');
+    if ($rel === false) {
+        $resp = wp_remote_get('https://api.github.com/repos/remarkablepc/Starlight-Files/releases/latest', array('timeout' => 8, 'headers' => array('Accept' => 'application/vnd.github.v3+json')));
+        if (!is_wp_error($resp) && wp_remote_retrieve_response_code($resp) === 200) {
+            $rel = json_decode(wp_remote_retrieve_body($resp), true);
+            set_transient('slf_gh_release', $rel, 6 * HOUR_IN_SECONDS);
+        }
+    }
+    if (is_array($rel) && !empty($rel['tag_name'])) {
+        $new_ver = ltrim($rel['tag_name'], 'v');
+        if (version_compare($new_ver, $cur_ver, '>')) {
+            $transient->response[$plugin_file] = (object) array(
+                'slug'        => 'starlight-files',
+                'plugin'      => $plugin_file,
+                'new_version' => $new_ver,
+                'url'         => $rel['html_url'] ?? 'https://github.com/remarkablepc/Starlight-Files',
+                'package'     => $rel['assets'][0]['browser_download_url'] ?? ($rel['zipball_url'] ?? ''),
+            );
+        }
+    }
+    return $transient;
+});
