@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 1.8.0
+ * Version: 1.9.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -542,19 +542,6 @@ function slf_render_settings_page() {
     $projs    = slf_get_projects();
     $dir_info = slf_get_sync_dir();
 
-    if (isset($_POST['slf_add_feed']) && check_admin_referer('slf_feed_form')) {
-        $name = sanitize_text_field($_POST['feed_name'] ?? 'Google Drive');
-        $slug = sanitize_title($name) ?: ('feed-' . time());
-        $settings['feeds'][] = array(
-            'slug'     => $slug,
-            'name'     => $name,
-            'url'      => esc_url_raw($_POST['feed_url'] ?? ''),
-            'category' => sanitize_text_field($_POST['feed_category'] ?? 'Uncategorized'),
-            'project'  => sanitize_text_field($_POST['feed_project'] ?? 'Untagged'),
-        );
-        update_option(SLF_SETTINGS_KEY, $settings);
-        echo '<div class="notice notice-success is-dismissible"><p>Cloud feed added.</p></div>';
-    }
     if (isset($_POST['slf_add_term']) && check_admin_referer('slf_tax_form')) {
         $kind = sanitize_key($_POST['term_kind'] ?? 'categories');
         $val  = sanitize_text_field(trim($_POST['term_name'] ?? ''));
@@ -575,13 +562,29 @@ function slf_render_settings_page() {
     }
     $cats  = slf_get_categories();
     $projs = slf_get_projects();
-    if (isset($_GET['slf_del_feed'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_feed_del')) {
-        $slug = sanitize_text_field($_GET['slf_del_feed']);
-        $settings['feeds'] = array_values(array_filter($settings['feeds'], function ($fd) use ($slug) { return ($fd['slug'] ?? '') !== $slug; }));
-        update_option(SLF_SETTINGS_KEY, $settings);
-        echo '<div class="notice notice-success is-dismissible"><p>Cloud feed removed.</p></div>';
-    }
     if (isset($_POST['slf_save_settings']) && check_admin_referer('slf_settings_form')) {
+        $raw_feeds    = wp_unslash($_POST['feeds_text'] ?? '');
+        $parsed_feeds = array();
+        foreach (preg_split('/\r\n|\r|\n/', $raw_feeds) as $idx => $line) {
+            $line = trim($line);
+            if ($line === '') continue;
+            if (strpos($line, '|') !== false) {
+                list($fname, $furl) = array_map('trim', explode('|', $line, 2));
+            } else {
+                $fname = 'Cloud Feed ' . ($idx + 1);
+                $furl  = $line;
+            }
+            $furl = esc_url_raw($furl);
+            if ($furl === '') continue;
+            $parsed_feeds[] = array(
+                'slug'     => sanitize_title($fname) ?: ('feed-' . ($idx + 1)),
+                'name'     => sanitize_text_field($fname),
+                'url'      => $furl,
+                'category' => 'Uncategorized',
+                'project'  => 'Untagged',
+            );
+        }
+        $settings['feeds']            = $parsed_feeds;
         $settings['sync_freq']        = sanitize_key($_POST['sync_freq'] ?? 'hourly');
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
         $settings['theme']            = sanitize_key($_POST['theme'] ?? 'table');
@@ -594,45 +597,23 @@ function slf_render_settings_page() {
                 delete_transient('slf_gdrive_' . md5($gm[1]));
             }
         }
-        echo '<div class="notice notice-success is-dismissible"><p>Settings saved.</p></div>';
+        echo '<div class="notice notice-success is-dismissible"><p>Settings &amp; feeds saved.</p></div>';
     }
+    $feeds_lines = array();
+    foreach ($settings['feeds'] as $fd) {
+        $feeds_lines[] = (!empty($fd['name']) ? $fd['name'] . ' | ' : '') . ($fd['url'] ?? '');
+    }
+    $feeds_text = implode("\n", $feeds_lines);
     ?>
     <div class="wrap">
       <h1>&#9881; Starlight Files &mdash; Settings &amp; Feeds</h1>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;">
         <div style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
-          <h2 style="margin-top:0;">Cloud &amp; Folder Feeds</h2>
+          <h2 style="margin-top:0;">1. Cloud &amp; Folder Feeds</h2>
           <p><strong>Server Auto-Sync Folder:</strong><br><code><?php echo esc_html($dir_info['path']); ?></code> &rarr; <code>[starlight_files feed="server-folder"]</code></p>
-          <?php if (!empty($settings['feeds'])) : ?>
-            <table class="widefat striped" style="margin:12px 0;">
-              <thead><tr><th>Feed</th><th>Shortcode</th><th>Action</th></tr></thead>
-              <tbody>
-                <?php foreach ($settings['feeds'] as $fd) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_del_feed=' . urlencode($fd['slug'])), 'slf_feed_del'); ?>
-                  <tr>
-                    <td><strong><?php echo esc_html($fd['name']); ?></strong><br><small><?php echo esc_html($fd['category']); ?> / <?php echo esc_html($fd['project']); ?></small></td>
-                    <td><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code></td>
-                    <td><a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;">Remove</a></td>
-                  </tr>
-                <?php endforeach; ?>
-              </tbody>
-            </table>
-          <?php endif; ?>
-          <form method="post" style="margin-top:12px;">
-            <?php wp_nonce_field('slf_feed_form'); ?>
-            <p><input type="text" name="feed_name" placeholder="Feed Name (e.g. Project River Drive)" class="regular-text" required></p>
-            <p><input type="url" name="feed_url" placeholder="https://drive.google.com/drive/folders/..." class="large-text" required></p>
-            <p>
-              <select name="feed_category">
-                <option value="Uncategorized">Uncategorized (Default)</option>
-                <?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?>
-              </select>
-              <select name="feed_project">
-                <option value="Untagged">Untagged (Default)</option>
-                <?php foreach ($projs as $p) : ?><option value="<?php echo esc_attr($p); ?>"><?php echo esc_html($p); ?></option><?php endforeach; ?>
-              </select>
-              <button type="submit" name="slf_add_feed" class="button button-primary">Add Cloud Feed</button>
-            </p>
-          </form>
+          <p style="margin-bottom:6px;"><strong>Cloud Feed URLs</strong> (one per line: <code>Feed Name | https://drive.google.com/drive/folders/...</code>):</p>
+          <textarea name="feeds_text" form="slf-settings-main-form" rows="4" class="large-text code" placeholder="Project River | https://drive.google.com/drive/folders/...&#10;Public Records | https://drive.google.com/drive/folders/..."><?php echo esc_textarea($feeds_text); ?></textarea>
+          <p style="color:#64748b;font-size:12px;margin-top:6px;">Edit or delete any line and click <strong>Save Settings</strong>. Target individual feeds with <code>[starlight_files feed="slug"]</code><?php if (!empty($settings['feeds'])) : ?>: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
 
           <hr style="margin:20px 0;">
           <h2 style="margin-top:0;">Categories &amp; Project Tags</h2>
@@ -670,7 +651,7 @@ function slf_render_settings_page() {
           </div>
         </div>
 
-        <form method="post" style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
+        <form id="slf-settings-main-form" method="post" style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
           <?php wp_nonce_field('slf_settings_form'); ?>
           <h2 style="margin-top:0;">Appearance, Folder Options &amp; Custom CSS</h2>
           <p><strong>Universal Shortcode:</strong> <code>[starlight_files]</code></p>
