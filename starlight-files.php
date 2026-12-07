@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.1.0
+ * Version: 2.2.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -641,80 +641,94 @@ function slf_render_settings_page() {
     $feeds_text = implode("\n", $feeds_lines);
     ?>
     <div class="wrap">
-      <h1>&#9881; Starlight Files &mdash; Settings &amp; Feeds</h1>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;">
-        <div style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
-          <h2 style="margin-top:0;">1. Cloud &amp; Folder Feeds</h2>
-          <p><strong>Server Auto-Sync Folder:</strong><br><code><?php echo esc_html($dir_info['path']); ?></code> &rarr; <code>[starlight_files feed="server-folder"]</code></p>
-          <p style="margin-bottom:6px;"><strong>Cloud Feed URLs</strong> (one per line: <code>Feed Name | https://drive.google.com/drive/folders/...</code>):</p>
-          <textarea name="feeds_text" form="slf-settings-main-form" rows="4" class="large-text code" placeholder="Project River | https://drive.google.com/drive/folders/...&#10;Public Records | https://drive.google.com/drive/folders/..."><?php echo esc_textarea($feeds_text); ?></textarea>
-          <p style="color:#64748b;font-size:12px;margin-top:6px;">Edit or delete any line and click <strong>Save Settings</strong>. Target individual feeds with <code>[starlight_files feed="slug"]</code><?php if (!empty($settings['feeds'])) : ?>: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
+      <h1 class="wp-heading-inline">&#9733; Starlight &mdash; Files Settings &amp; Live Preview</h1>
+      <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files')); ?>" class="page-title-action">&larr; Back to File List</a>
+      <hr class="wp-header-end">
 
-          <hr style="margin:20px 0;">
-          <h2 style="margin-top:0;">Categories &amp; Project Tags</h2>
-          <div style="margin:8px 0 12px;">
-            <strong>Categories:</strong>
-            <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
-              <?php foreach ($cats as $c) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_kind=categories&slf_del_term=' . urlencode($c)), 'slf_tax_del'); ?>
-                <span style="background:#ecfdf5;border:1px solid #a7f3d0;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;">
-                  <?php echo esc_html($c); ?> <a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;text-decoration:none;margin-left:5px;">&times;</a>
-                </span>
-              <?php endforeach; ?>
-            </div>
-            <form method="post" style="display:flex;gap:6px;margin-top:6px;">
-              <?php wp_nonce_field('slf_tax_form'); ?>
-              <input type="hidden" name="term_kind" value="categories">
-              <input type="text" name="term_name" placeholder="New Category..." required>
-              <button type="submit" name="slf_add_term" class="button">Add Category</button>
-            </form>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;align-items:start;">
+        <div>
+          <div style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;margin-bottom:20px;">
+            <h2 style="margin-top:0;">1. Cloud &amp; Folder Feeds</h2>
+            <p><strong>Server Auto-Sync Folder:</strong><br><code><?php echo esc_html($dir_info['path']); ?></code> &rarr; <code>[starlight_files feed="server-folder"]</code></p>
+            <p style="margin-bottom:6px;"><strong>Cloud Feed URLs</strong> (one per line: <code>Feed Name | https://drive.google.com/drive/folders/...</code>):</p>
+            <textarea name="feeds_text" form="slf-settings-main-form" rows="4" class="large-text code" placeholder="Project River | https://drive.google.com/drive/folders/...&#10;Public Records | https://drive.google.com/drive/folders/..."><?php echo esc_textarea($feeds_text); ?></textarea>
+            <p style="color:#64748b;font-size:12px;margin-top:6px;">Edit or delete any line and click <strong>Save Settings</strong>. Target individual feeds with <code>[starlight_files feed="slug"]</code><?php if (!empty($settings['feeds'])) : ?>: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
           </div>
-          <div style="margin:14px 0 0;">
-            <strong>Project / Topic Tags:</strong>
-            <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
-              <?php foreach ($projs as $p) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_kind=projects&slf_del_term=' . urlencode($p)), 'slf_tax_del'); ?>
-                <span style="background:#f1f5f9;border:1px solid #cbd5e1;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;">
-                  <?php echo esc_html($p); ?> <a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;text-decoration:none;margin-left:5px;">&times;</a>
-                </span>
-              <?php endforeach; ?>
+
+          <div style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;margin-bottom:20px;">
+            <h2 style="margin-top:0;">2. Categories &amp; Project Tags</h2>
+            <div style="margin:8px 0 12px;">
+              <strong>Categories:</strong>
+              <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
+                <?php foreach ($cats as $c) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_kind=categories&slf_del_term=' . urlencode($c)), 'slf_tax_del'); ?>
+                  <span style="background:#ecfdf5;border:1px solid #a7f3d0;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;">
+                    <?php echo esc_html($c); ?> <a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;text-decoration:none;margin-left:5px;">&times;</a>
+                  </span>
+                <?php endforeach; ?>
+              </div>
+              <form method="post" style="display:flex;gap:6px;margin-top:6px;">
+                <?php wp_nonce_field('slf_tax_form'); ?>
+                <input type="hidden" name="term_kind" value="categories">
+                <input type="text" name="term_name" placeholder="New Category..." required>
+                <button type="submit" name="slf_add_term" class="button">Add Category</button>
+              </form>
             </div>
-            <form method="post" style="display:flex;gap:6px;margin-top:6px;">
-              <?php wp_nonce_field('slf_tax_form'); ?>
-              <input type="hidden" name="term_kind" value="projects">
-              <input type="text" name="term_name" placeholder="New Project / Tag..." required>
-              <button type="submit" name="slf_add_term" class="button">Add Project Tag</button>
-            </form>
+            <div style="margin:14px 0 0;">
+              <strong>Project / Topic Tags:</strong>
+              <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
+                <?php foreach ($projs as $p) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_kind=projects&slf_del_term=' . urlencode($p)), 'slf_tax_del'); ?>
+                  <span style="background:#f1f5f9;border:1px solid #cbd5e1;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;">
+                    <?php echo esc_html($p); ?> <a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;text-decoration:none;margin-left:5px;">&times;</a>
+                  </span>
+                <?php endforeach; ?>
+              </div>
+              <form method="post" style="display:flex;gap:6px;margin-top:6px;">
+                <?php wp_nonce_field('slf_tax_form'); ?>
+                <input type="hidden" name="term_kind" value="projects">
+                <input type="text" name="term_name" placeholder="New Project / Tag..." required>
+                <button type="submit" name="slf_add_term" class="button">Add Project Tag</button>
+              </form>
+            </div>
           </div>
+
+          <form id="slf-settings-main-form" method="post" style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
+            <?php wp_nonce_field('slf_settings_form'); ?>
+            <h2 style="margin-top:0;">3. Layout, Sync Schedule &amp; Custom CSS</h2>
+            <p><strong>Universal Shortcode:</strong> <code>[starlight_files]</code></p>
+            <p><label><input type="checkbox" name="folder_infer_cat" value="1" <?php checked(!empty($settings['folder_infer_cat'])); ?>> Auto-infer Category from Server Subfolder Name</label></p>
+            <p>
+              <label><strong>Layout Theme:</strong></label><br>
+              <select name="theme">
+                <option value="table" <?php selected($settings['theme'], 'table'); ?>>Clean Table (Default)</option>
+                <option value="cards" <?php selected($settings['theme'], 'cards'); ?>>Card Grid</option>
+                <option value="minimal" <?php selected($settings['theme'], 'minimal'); ?>>Minimal Hairline List</option>
+              </select>
+            </p>
+            <p>
+              <label><strong>Auto-Sync Schedule:</strong></label><br>
+              <select name="sync_freq">
+                <option value="slf_15min" <?php selected($settings['sync_freq'], 'slf_15min'); ?>>Every 15 Minutes</option>
+                <option value="hourly" <?php selected($settings['sync_freq'], 'hourly'); ?>>Hourly</option>
+                <option value="twicedaily" <?php selected($settings['sync_freq'], 'twicedaily'); ?>>Twice Daily</option>
+                <option value="daily" <?php selected($settings['sync_freq'], 'daily'); ?>>Daily</option>
+                <option value="manual" <?php selected($settings['sync_freq'], 'manual'); ?>>Manual Only</option>
+              </select>
+            </p>
+            <p>
+              <label><strong>Custom CSS:</strong></label><br>
+              <textarea name="custom_css" rows="5" class="large-text code" placeholder=".hf-docs-table th { background: #ecfdf5; }"><?php echo esc_textarea($settings['custom_css']); ?></textarea>
+            </p>
+            <p><button type="submit" name="slf_save_settings" class="button button-primary">Save Settings</button></p>
+          </form>
         </div>
 
-        <form id="slf-settings-main-form" method="post" style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
-          <?php wp_nonce_field('slf_settings_form'); ?>
-          <h2 style="margin-top:0;">Appearance, Folder Options &amp; Custom CSS</h2>
-          <p><strong>Universal Shortcode:</strong> <code>[starlight_files]</code></p>
-          <p><label><input type="checkbox" name="folder_infer_cat" value="1" <?php checked(!empty($settings['folder_infer_cat'])); ?>> Auto-infer Category from Server Subfolder Name</label></p>
-          <p>
-            <label><strong>Layout Theme:</strong></label><br>
-            <select name="theme">
-              <option value="table" <?php selected($settings['theme'], 'table'); ?>>Clean Table (Default)</option>
-              <option value="cards" <?php selected($settings['theme'], 'cards'); ?>>Card Grid</option>
-              <option value="minimal" <?php selected($settings['theme'], 'minimal'); ?>>Minimal Hairline List</option>
-            </select>
-          </p>
-          <p>
-            <label><strong>Auto-Sync Schedule:</strong></label><br>
-            <select name="sync_freq">
-              <option value="slf_15min" <?php selected($settings['sync_freq'], 'slf_15min'); ?>>Every 15 Minutes</option>
-              <option value="hourly" <?php selected($settings['sync_freq'], 'hourly'); ?>>Hourly</option>
-              <option value="twicedaily" <?php selected($settings['sync_freq'], 'twicedaily'); ?>>Twice Daily</option>
-              <option value="daily" <?php selected($settings['sync_freq'], 'daily'); ?>>Daily</option>
-              <option value="manual" <?php selected($settings['sync_freq'], 'manual'); ?>>Manual Only</option>
-            </select>
-          </p>
-          <p>
-            <label><strong>Custom CSS:</strong></label><br>
-            <textarea name="custom_css" rows="5" class="large-text code" placeholder=".hf-docs-table th { background: #ecfdf5; }"><?php echo esc_textarea($settings['custom_css']); ?></textarea>
-          </p>
-          <p><button type="submit" name="slf_save_settings" class="button button-primary">Save Settings</button></p>
-        </form>
+        <div style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
+          <h2 style="margin-top:0;">4. Live Preview</h2>
+          <p style="color:#64748b;margin-top:0;">Live output of <code>[starlight_files]</code> using your active theme &amp; CSS:</p>
+          <div style="border:1px solid #e2e8f0;border-radius:8px;padding:14px;background:#f8fafc;max-height:680px;overflow:auto;">
+            <?php echo do_shortcode('[starlight_files]'); ?>
+          </div>
+        </div>
       </div>
     </div>
     <?php
@@ -892,17 +906,17 @@ function slf_render_admin_page() {
       <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files-settings')); ?>" class="page-title-action">Settings &amp; Feeds</a>
       <hr class="wp-header-end">
 
-      <div id="slf-bulk-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.5);z-index:100000;align-items:center;justify-content:center;padding:20px;">
-        <div style="background:#fff;border-radius:8px;max-width:640px;width:100%;padding:24px;box-shadow:0 20px 45px rgba(0,0,0,0.25);max-height:90vh;overflow-y:auto;">
-          <h2 style="margin-top:0;">Bulk Upload to Server Folder</h2>
+      <div id="slf-bulk-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:100000;justify-content:flex-end;">
+        <div style="background:#fff;width:460px;max-width:95vw;height:100%;padding:28px 24px;box-shadow:-8px 0 30px rgba(0,0,0,0.2);overflow-y:auto;box-sizing:border-box;">
+          <h2 style="margin-top:12px;">Bulk Upload to Server Folder</h2>
           <form method="post" enctype="multipart/form-data">
             <?php wp_nonce_field('slf_bulk_form'); ?>
             <p><strong>Category:</strong></p>
             <?php slf_render_chip_picker('bulk_category', array_merge(array('Auto-Detect from Filename', 'Uncategorized'), $cats), 'Auto-Detect from Filename'); ?>
-            <p style="margin-top:12px;"><strong>Project / Topic:</strong></p>
+            <p style="margin-top:14px;"><strong>Project / Topic:</strong></p>
             <?php slf_render_chip_picker('bulk_project', array_merge(array('Auto-Detect from Filename', 'Untagged'), $projs), 'Auto-Detect from Filename'); ?>
-            <p style="margin-top:14px;"><input type="file" name="slf_bulk_files[]" multiple required></p>
-            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
+            <p style="margin-top:16px;"><input type="file" name="slf_bulk_files[]" multiple required></p>
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:22px;">
               <button type="button" class="button" onclick="document.getElementById('slf-bulk-modal').style.display='none';">Cancel</button>
               <button type="submit" name="slf_bulk_upload" class="button button-primary">Upload Files</button>
             </div>
@@ -910,9 +924,9 @@ function slf_render_admin_page() {
         </div>
       </div>
 
-      <div id="slf-add-modal" style="display:<?php echo $edit_item ? 'flex' : 'none'; ?>;position:fixed;inset:0;background:rgba(15,23,42,0.5);z-index:100000;align-items:center;justify-content:center;padding:20px;">
-        <div style="background:#fff;border-radius:8px;max-width:660px;width:100%;padding:24px;box-shadow:0 20px 45px rgba(0,0,0,0.25);max-height:90vh;overflow-y:auto;">
-          <h2 style="margin-top:0;"><?php echo $edit_item ? 'Edit File (' . esc_html(ucfirst($edit_item['source'] ?? 'manual')) . ')' : 'Add File'; ?></h2>
+      <div id="slf-add-modal" style="display:<?php echo $edit_item ? 'flex' : 'none'; ?>;position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:100000;justify-content:flex-end;">
+        <div style="background:#fff;width:480px;max-width:95vw;height:100%;padding:28px 24px;box-shadow:-8px 0 30px rgba(0,0,0,0.2);overflow-y:auto;box-sizing:border-box;">
+          <h2 style="margin-top:12px;"><?php echo $edit_item ? 'Edit File (' . esc_html(ucfirst($edit_item['source'] ?? 'manual')) . ')' : 'Add File'; ?></h2>
           <form method="post">
             <?php wp_nonce_field('slf_save_form'); ?>
             <input type="hidden" name="id" value="<?php echo esc_attr($edit_item['id'] ?? ''); ?>">
@@ -921,17 +935,17 @@ function slf_render_admin_page() {
             <p><label><strong>Document Date *</strong></label><br><input type="date" name="date" required value="<?php echo esc_attr($edit_item['date'] ?? current_time('Y-m-d')); ?>"></p>
             <p><strong>Category</strong></p>
             <?php slf_render_chip_picker('category', array_merge(array('Uncategorized'), $cats), $edit_item['category'] ?? 'Uncategorized'); ?>
-            <p style="margin-top:12px;"><strong>Project / Topic</strong></p>
+            <p style="margin-top:14px;"><strong>Project / Topic</strong></p>
             <?php slf_render_chip_picker('project', array_merge(array('Untagged'), $projs), $edit_item['project'] ?? 'Untagged'); ?>
             <?php if (!$edit_item || ($edit_item['source'] ?? 'manual') === 'manual') : ?>
-            <p style="margin-top:12px;">
+            <p style="margin-top:14px;">
               <label><strong>File URL (Google Drive, Dropbox, or Media) *</strong></label><br>
               <input type="url" id="slf_file_url" name="file_url" class="large-text" required value="<?php echo esc_attr($edit_item['file_url'] ?? ''); ?>" placeholder="https://...">
               <button type="button" class="button" id="slf_pick_media" style="margin-top:6px;">Choose / Upload from Media Library</button>
             </p>
             <?php endif; ?>
-            <p style="margin-top:12px;"><label><input type="checkbox" name="pinned" value="1" <?php checked(!empty($edit_item['pinned'])); ?>> <span style="color:#d97706;">&#9733;</span> Starred (Pin to top)</label></p>
-            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
+            <p style="margin-top:14px;"><label><input type="checkbox" name="pinned" value="1" <?php checked(!empty($edit_item['pinned'])); ?>> <span style="color:#d97706;">&#9733;</span> Starred (Pin to top)</label></p>
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:22px;">
               <?php if ($edit_item) : ?>
                 <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files')); ?>" class="button">Cancel</a>
               <?php else : ?>
