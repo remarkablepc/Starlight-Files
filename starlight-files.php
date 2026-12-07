@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 1.7.0
+ * Version: 1.8.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -113,7 +113,7 @@ function slf_get_sync_dir() {
 
 function slf_detect_from_filename($filename, $cats, $projs) {
     $lower = strtolower($filename);
-    $cat   = 'Public Records';
+    $cat   = 'Uncategorized';
     foreach ($cats as $c) {
         $cl = strtolower($c);
         if (strpos($lower, str_replace(' ', '-', $cl)) !== false || strpos($lower, str_replace(' ', '_', $cl)) !== false || strpos($lower, $cl) !== false) {
@@ -121,13 +121,13 @@ function slf_detect_from_filename($filename, $cats, $projs) {
             break;
         }
     }
-    if ($cat === 'Public Records') {
-        if (preg_match('/agenda|minute/', $lower))             $cat = 'Agendas & Minutes';
+    if ($cat === 'Uncategorized') {
+        if (preg_match('/agenda|minute/', $lower))                   $cat = 'Agendas & Minutes';
         elseif (preg_match('/regulat|filing|permit|record/', $lower)) $cat = 'Regulatory Filings';
         elseif (preg_match('/map|study|watershed|report/', $lower))   $cat = 'Maps & Studies';
         elseif (preg_match('/ordinance|court|legal/', $lower))        $cat = 'Ordinances & Court';
     }
-    $proj = 'General Stewardship';
+    $proj = 'Untagged';
     foreach ($projs as $p) {
         $pl = strtolower($p);
         if (strpos($lower, str_replace(' ', '-', $pl)) !== false || strpos($lower, str_replace(' ', '_', $pl)) !== false || strpos($lower, $pl) !== false) {
@@ -151,7 +151,7 @@ function slf_parse_filename($filename, $fallback_mtime = 0) {
         $stem = $m[4];
     }
 
-    $project = 'General Stewardship';
+    $project = 'Untagged';
     if (preg_match('/^(Project[_\-\s]?River|Project[_\-\s]?MidSpan)[_\-\s]+(.+)$/i', $stem, $pm)) {
         $project = ucwords(str_replace(array('_', '-'), ' ', $pm[1]));
         $stem    = $pm[2];
@@ -184,7 +184,7 @@ function slf_scan_local_folder() {
         $full  = str_replace('\\', '/', $file->getPathname());
         $rel   = ltrim(str_replace(str_replace('\\', '/', $base), '', $full), '/');
         $parts = explode('/', $rel);
-        $cat   = ($infer && count($parts) > 1) ? $parts[0] : 'Public Records';
+        $cat   = ($infer && count($parts) > 1) ? $parts[0] : 'Uncategorized';
 
         $parsed = slf_parse_filename($file->getFilename(), $file->getMTime());
         $id     = 'sync_' . md5($rel);
@@ -240,7 +240,7 @@ function slf_fetch_gdrive_public($feed) {
                 'feed'      => $feed['slug'] ?? 'google-drive',
                 'date'      => $mm['date'] ?? $parsed['date'],
                 'title'     => $mm['title'] ?? $parsed['title'],
-                'category'  => $mm['category'] ?? ($feed['category'] ?: 'Google Drive'),
+                'category'  => $mm['category'] ?? ($feed['category'] ?: 'Uncategorized'),
                 'project'   => $mm['project'] ?? ($feed['project'] ?: $parsed['project']),
                 'file_url'  => $url,
                 'file_ext'  => $parsed['ext'],
@@ -432,7 +432,6 @@ add_shortcode('starlight_files', function ($atts) {
 add_action('admin_menu', function () {
     add_menu_page('Starlight Files', 'Starlight Files', 'manage_options', 'starlight-files', 'slf_render_admin_page', 'dashicons-media-document', 27);
     add_submenu_page('starlight-files', 'File List', 'File List', 'manage_options', 'starlight-files', 'slf_render_admin_page');
-    add_submenu_page('starlight-files', 'Categories & Tags', 'Categories & Tags', 'manage_options', 'starlight-files-tax', 'slf_render_tax_page');
     add_submenu_page('starlight-files', 'Settings & Feeds', 'Settings & Feeds', 'manage_options', 'starlight-files-settings', 'slf_render_settings_page');
 });
 
@@ -550,12 +549,32 @@ function slf_render_settings_page() {
             'slug'     => $slug,
             'name'     => $name,
             'url'      => esc_url_raw($_POST['feed_url'] ?? ''),
-            'category' => sanitize_text_field($_POST['feed_category'] ?? 'Google Drive'),
-            'project'  => sanitize_text_field($_POST['feed_project'] ?? 'General Stewardship'),
+            'category' => sanitize_text_field($_POST['feed_category'] ?? 'Uncategorized'),
+            'project'  => sanitize_text_field($_POST['feed_project'] ?? 'Untagged'),
         );
         update_option(SLF_SETTINGS_KEY, $settings);
         echo '<div class="notice notice-success is-dismissible"><p>Cloud feed added.</p></div>';
     }
+    if (isset($_POST['slf_add_term']) && check_admin_referer('slf_tax_form')) {
+        $kind = sanitize_key($_POST['term_kind'] ?? 'categories');
+        $val  = sanitize_text_field(trim($_POST['term_name'] ?? ''));
+        if ($val !== '' && in_array($kind, array('categories', 'projects'), true) && !in_array($val, $settings[$kind], true)) {
+            $settings[$kind][] = $val;
+            update_option(SLF_SETTINGS_KEY, $settings);
+        }
+        echo '<div class="notice notice-success is-dismissible"><p>Added "' . esc_html($val) . '".</p></div>';
+    }
+    if (isset($_GET['slf_del_term'], $_GET['slf_kind'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_tax_del')) {
+        $kind = sanitize_key($_GET['slf_kind']);
+        $val  = sanitize_text_field(wp_unslash($_GET['slf_del_term']));
+        if (in_array($kind, array('categories', 'projects'), true)) {
+            $settings[$kind] = array_values(array_filter($settings[$kind], function ($x) use ($val) { return $x !== $val; }));
+            update_option(SLF_SETTINGS_KEY, $settings);
+        }
+        echo '<div class="notice notice-success is-dismissible"><p>Removed "' . esc_html($val) . '".</p></div>';
+    }
+    $cats  = slf_get_categories();
+    $projs = slf_get_projects();
     if (isset($_GET['slf_del_feed'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_feed_del')) {
         $slug = sanitize_text_field($_GET['slf_del_feed']);
         $settings['feeds'] = array_values(array_filter($settings['feeds'], function ($fd) use ($slug) { return ($fd['slug'] ?? '') !== $slug; }));
@@ -603,11 +622,52 @@ function slf_render_settings_page() {
             <p><input type="text" name="feed_name" placeholder="Feed Name (e.g. Project River Drive)" class="regular-text" required></p>
             <p><input type="url" name="feed_url" placeholder="https://drive.google.com/drive/folders/..." class="large-text" required></p>
             <p>
-              <select name="feed_category"><?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?></select>
-              <select name="feed_project"><?php foreach ($projs as $p) : ?><option value="<?php echo esc_attr($p); ?>"><?php echo esc_html($p); ?></option><?php endforeach; ?></select>
+              <select name="feed_category">
+                <option value="Uncategorized">Uncategorized (Default)</option>
+                <?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?>
+              </select>
+              <select name="feed_project">
+                <option value="Untagged">Untagged (Default)</option>
+                <?php foreach ($projs as $p) : ?><option value="<?php echo esc_attr($p); ?>"><?php echo esc_html($p); ?></option><?php endforeach; ?>
+              </select>
               <button type="submit" name="slf_add_feed" class="button button-primary">Add Cloud Feed</button>
             </p>
           </form>
+
+          <hr style="margin:20px 0;">
+          <h2 style="margin-top:0;">Categories &amp; Project Tags</h2>
+          <div style="margin:8px 0 12px;">
+            <strong>Categories:</strong>
+            <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
+              <?php foreach ($cats as $c) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_kind=categories&slf_del_term=' . urlencode($c)), 'slf_tax_del'); ?>
+                <span style="background:#ecfdf5;border:1px solid #a7f3d0;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;">
+                  <?php echo esc_html($c); ?> <a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;text-decoration:none;margin-left:5px;">&times;</a>
+                </span>
+              <?php endforeach; ?>
+            </div>
+            <form method="post" style="display:flex;gap:6px;margin-top:6px;">
+              <?php wp_nonce_field('slf_tax_form'); ?>
+              <input type="hidden" name="term_kind" value="categories">
+              <input type="text" name="term_name" placeholder="New Category..." required>
+              <button type="submit" name="slf_add_term" class="button">Add Category</button>
+            </form>
+          </div>
+          <div style="margin:14px 0 0;">
+            <strong>Project / Topic Tags:</strong>
+            <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
+              <?php foreach ($projs as $p) : $du = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_kind=projects&slf_del_term=' . urlencode($p)), 'slf_tax_del'); ?>
+                <span style="background:#f1f5f9;border:1px solid #cbd5e1;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;">
+                  <?php echo esc_html($p); ?> <a href="<?php echo esc_url($du); ?>" style="color:#b91c1c;text-decoration:none;margin-left:5px;">&times;</a>
+                </span>
+              <?php endforeach; ?>
+            </div>
+            <form method="post" style="display:flex;gap:6px;margin-top:6px;">
+              <?php wp_nonce_field('slf_tax_form'); ?>
+              <input type="hidden" name="term_kind" value="projects">
+              <input type="text" name="term_name" placeholder="New Project / Tag..." required>
+              <button type="submit" name="slf_add_term" class="button">Add Project Tag</button>
+            </form>
+          </div>
         </div>
 
         <form method="post" style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
@@ -793,9 +853,9 @@ function slf_render_admin_page() {
           <?php wp_nonce_field('slf_bulk_form'); ?>
           <h2 style="margin-top:0;">Bulk Upload to Server Folder</h2>
           <p><strong>Category:</strong></p>
-          <?php slf_render_chip_picker('bulk_category', array_merge(array('Auto-Detect from Filename'), $cats), 'Auto-Detect from Filename'); ?>
+          <?php slf_render_chip_picker('bulk_category', array_merge(array('Auto-Detect from Filename', 'Uncategorized'), $cats), 'Auto-Detect from Filename'); ?>
           <p style="margin-top:12px;"><strong>Project / Topic:</strong></p>
-          <?php slf_render_chip_picker('bulk_project', array_merge(array('Auto-Detect from Filename'), $projs), 'Auto-Detect from Filename'); ?>
+          <?php slf_render_chip_picker('bulk_project', array_merge(array('Auto-Detect from Filename', 'Untagged'), $projs), 'Auto-Detect from Filename'); ?>
           <p style="margin-top:14px;"><input type="file" name="slf_bulk_files[]" multiple required></p>
           <p><button type="submit" name="slf_bulk_upload" class="button button-primary">Upload Files</button></p>
         </form>
@@ -810,8 +870,8 @@ function slf_render_admin_page() {
           <table class="form-table">
             <tr><th><label>Document Date</label></th><td><input type="date" name="date" required value="<?php echo esc_attr($edit_item['date'] ?? current_time('Y-m-d')); ?>"></td></tr>
             <tr><th><label>Document Title</label></th><td><input type="text" name="title" class="large-text" required value="<?php echo esc_attr($edit_item['title'] ?? ''); ?>"></td></tr>
-            <tr><th><label>Category</label></th><td><?php slf_render_chip_picker('category', $cats, $edit_item['category'] ?? ($cats[0] ?? 'Agendas & Minutes')); ?></td></tr>
-            <tr><th><label>Project / Topic</label></th><td><?php slf_render_chip_picker('project', $projs, $edit_item['project'] ?? 'General Stewardship'); ?></td></tr>
+            <tr><th><label>Category</label></th><td><?php slf_render_chip_picker('category', array_merge(array('Uncategorized'), $cats), $edit_item['category'] ?? 'Uncategorized'); ?></td></tr>
+            <tr><th><label>Project / Topic</label></th><td><?php slf_render_chip_picker('project', array_merge(array('Untagged'), $projs), $edit_item['project'] ?? 'Untagged'); ?></td></tr>
             <?php if (!$edit_item || ($edit_item['source'] ?? 'manual') === 'manual') : ?>
             <tr>
               <th><label>File URL (Google Drive, Dropbox, or Media)</label></th>
