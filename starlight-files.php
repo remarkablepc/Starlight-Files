@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 1.6.0
+ * Version: 1.7.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -109,6 +109,33 @@ function slf_get_sync_dir() {
         'path' => trailingslashit($upload['basedir']) . 'starlight-files',
         'url'  => trailingslashit($upload['baseurl']) . 'starlight-files',
     );
+}
+
+function slf_detect_from_filename($filename, $cats, $projs) {
+    $lower = strtolower($filename);
+    $cat   = 'Public Records';
+    foreach ($cats as $c) {
+        $cl = strtolower($c);
+        if (strpos($lower, str_replace(' ', '-', $cl)) !== false || strpos($lower, str_replace(' ', '_', $cl)) !== false || strpos($lower, $cl) !== false) {
+            $cat = $c;
+            break;
+        }
+    }
+    if ($cat === 'Public Records') {
+        if (preg_match('/agenda|minute/', $lower))             $cat = 'Agendas & Minutes';
+        elseif (preg_match('/regulat|filing|permit|record/', $lower)) $cat = 'Regulatory Filings';
+        elseif (preg_match('/map|study|watershed|report/', $lower))   $cat = 'Maps & Studies';
+        elseif (preg_match('/ordinance|court|legal/', $lower))        $cat = 'Ordinances & Court';
+    }
+    $proj = 'General Stewardship';
+    foreach ($projs as $p) {
+        $pl = strtolower($p);
+        if (strpos($lower, str_replace(' ', '-', $pl)) !== false || strpos($lower, str_replace(' ', '_', $pl)) !== false || strpos($lower, $pl) !== false) {
+            $proj = $p;
+            break;
+        }
+    }
+    return array('category' => $cat, 'project' => $proj);
 }
 
 function slf_parse_filename($filename, $fallback_mtime = 0) {
@@ -649,26 +676,57 @@ function slf_render_admin_page() {
         echo '<div class="notice notice-success is-dismissible"><p>Document list updated.</p></div>';
     }
 
-    if (isset($_POST['slf_bulk_upload']) && check_admin_referer('slf_bulk_form') && !empty($_FILES['slf_bulk_files']['name'][0])) {
-        $cat     = sanitize_text_field($_POST['bulk_category'] ?: 'Agendas & Minutes');
-        $project = sanitize_text_field($_POST['bulk_project'] ?: 'General Stewardship');
-        $dir     = slf_get_sync_dir();
-        $sub     = trailingslashit($dir['path']) . sanitize_file_name($cat);
-        if (!file_exists($sub)) wp_mkdir_p($sub);
+    // Standard Bulk Actions
+    if (isset($_POST['slf_apply_bulk']) && check_admin_referer('slf_list_bulk') && !empty($_POST['slf_ids']) && is_array($_POST['slf_ids'])) {
+        $act = sanitize_key($_POST['slf_bulk_action'] ?? '');
+        $ids = array_map('sanitize_text_field', wp_unslash($_POST['slf_ids']));
+        $set_cat  = sanitize_text_field($_POST['slf_bulk_cat'] ?? '');
+        $set_proj = sanitize_text_field($_POST['slf_bulk_proj'] ?? '');
+        foreach ($ids as $tid) {
+            $is_sync = (strpos($tid, 'sync_') === 0 || strpos($tid, 'gd_') === 0);
+            if ($act === 'star' || $act === 'unstar') {
+                $val = ($act === 'star') ? 1 : 0;
+                if ($is_sync) $meta[$tid]['pinned'] = $val;
+                else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['pinned'] = $val; } unset($f); }
+            } elseif ($act === 'hide' || $act === 'unhide') {
+                if ($is_sync) $meta[$tid]['hidden'] = ($act === 'hide') ? 1 : 0;
+            } elseif ($act === 'set_cat' && $set_cat !== '') {
+                if ($is_sync) $meta[$tid]['category'] = $set_cat;
+                else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['category'] = $set_cat; } unset($f); }
+            } elseif ($act === 'set_proj' && $set_proj !== '') {
+                if ($is_sync) $meta[$tid]['project'] = $set_proj;
+                else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['project'] = $set_proj; } unset($f); }
+            } elseif ($act === 'delete' && !$is_sync) {
+                $manual = array_values(array_filter($manual, function ($f) use ($tid) { return $f['id'] !== $tid; }));
+            }
+        }
+        update_option(SLF_META_KEY, $meta);
+        update_option(SLF_OPTION_KEY, $manual);
+        echo '<div class="notice notice-success is-dismissible"><p>Bulk action applied to ' . count($ids) . ' file(s).</p></div>';
+    }
 
+    if (isset($_POST['slf_bulk_upload']) && check_admin_referer('slf_bulk_form') && !empty($_FILES['slf_bulk_files']['name'][0])) {
+        $chosen_cat  = sanitize_text_field($_POST['bulk_category'] ?: 'Auto-Detect from Filename');
+        $chosen_proj = sanitize_text_field($_POST['bulk_project'] ?: 'Auto-Detect from Filename');
+        $dir         = slf_get_sync_dir();
         $uploaded_count = 0;
         $names = $_FILES['slf_bulk_files']['name'];
         $tmps  = $_FILES['slf_bulk_files']['tmp_name'];
         $errs  = $_FILES['slf_bulk_files']['error'];
         for ($i = 0; $i < count($names); $i++) {
             if ($errs[$i] !== UPLOAD_ERR_OK) continue;
+            $detected = slf_detect_from_filename($names[$i], $cats, $projs);
+            $cat      = ($chosen_cat === 'Auto-Detect from Filename') ? $detected['category'] : $chosen_cat;
+            $project  = ($chosen_proj === 'Auto-Detect from Filename') ? $detected['project'] : $chosen_proj;
+            $sub      = trailingslashit($dir['path']) . sanitize_file_name($cat);
+            if (!file_exists($sub)) wp_mkdir_p($sub);
             $safe = sanitize_file_name($names[$i]);
             $dest = trailingslashit($sub) . $safe;
             if (@move_uploaded_file($tmps[$i], $dest)) {
                 $rel = sanitize_file_name($cat) . '/' . $safe;
                 $id  = 'sync_' . md5($rel);
                 $meta[$id]['category'] = $cat;
-                if ($project !== '') $meta[$id]['project'] = $project;
+                $meta[$id]['project']  = $project;
                 $uploaded_count++;
             }
         }
@@ -735,9 +793,9 @@ function slf_render_admin_page() {
           <?php wp_nonce_field('slf_bulk_form'); ?>
           <h2 style="margin-top:0;">Bulk Upload to Server Folder</h2>
           <p><strong>Category:</strong></p>
-          <?php slf_render_chip_picker('bulk_category', $cats, $cats[0] ?? 'Agendas & Minutes'); ?>
+          <?php slf_render_chip_picker('bulk_category', array_merge(array('Auto-Detect from Filename'), $cats), 'Auto-Detect from Filename'); ?>
           <p style="margin-top:12px;"><strong>Project / Topic:</strong></p>
-          <?php slf_render_chip_picker('bulk_project', $projs, 'General Stewardship'); ?>
+          <?php slf_render_chip_picker('bulk_project', array_merge(array('Auto-Detect from Filename'), $projs), 'Auto-Detect from Filename'); ?>
           <p style="margin-top:14px;"><input type="file" name="slf_bulk_files[]" multiple required></p>
           <p><button type="submit" name="slf_bulk_upload" class="button button-primary">Upload Files</button></p>
         </form>
@@ -772,50 +830,91 @@ function slf_render_admin_page() {
         </form>
       </div>
 
-      <table class="widefat striped" style="margin-top:14px;">
-        <thead>
-          <tr>
-            <th title="Starred / Highlighted document" style="cursor:help;">&#9733;</th>
-            <th>Source / Feed</th>
-            <th>Date</th>
-            <th>Title</th>
-            <th>Category</th>
-            <th>Project / Topic</th>
-            <th>File</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-        <?php if (empty($all_files)) : ?>
-          <tr><td colspan="8">No documents yet. Click <strong>+ Add File</strong> or configure a feed in <strong>Settings &amp; Feeds</strong>.</td></tr>
-        <?php else : foreach ($all_files as $f) :
-            $pin_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=pin&slf_id=' . urlencode($f['id'])), 'slf_row_action');
-            $hide_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=hide&slf_id=' . urlencode($f['id'])), 'slf_row_action');
-            $del_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=delete&slf_id=' . urlencode($f['id'])), 'slf_row_action');
-            $edit_url = admin_url('admin.php?page=starlight-files&edit=' . urlencode($f['id']));
-            $pinned   = !empty($f['pinned']);
-            $hidden   = !empty($f['hidden']);
-        ?>
-          <tr style="<?php echo $hidden ? 'opacity:0.45;' : ''; ?>">
-            <td><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
-            <td><?php echo esc_html($f['feed'] ?: ucfirst($f['source'] ?? 'manual')); ?></td>
-            <td><?php echo esc_html($f['date']); ?></td>
-            <td><strong><?php echo esc_html($f['title']); ?></strong></td>
-            <td><?php echo esc_html($f['category']); ?></td>
-            <td><?php echo esc_html($f['project']); ?></td>
-            <td><a href="<?php echo esc_url($f['file_url']); ?>" target="_blank"><?php echo esc_html($f['file_ext'] ?: 'PDF'); ?></a></td>
-            <td>
-              <a href="<?php echo esc_url($edit_url); ?>">Edit</a> |
-              <?php if (($f['source'] ?? 'manual') === 'manual') : ?>
-                <a href="<?php echo esc_url($del_url); ?>" onclick="return confirm('Delete this document?');" style="color:#b91c1c;">Delete</a>
-              <?php else : ?>
-                <a href="<?php echo esc_url($hide_url); ?>"><?php echo $hidden ? 'Unhide' : 'Hide'; ?></a>
-              <?php endif; ?>
-            </td>
-          </tr>
-        <?php endforeach; endif; ?>
-        </tbody>
-      </table>
+      <form method="post">
+        <?php wp_nonce_field('slf_list_bulk'); ?>
+        <div class="tablenav top" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:10px 0;">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <select name="slf_bulk_action">
+              <option value="">Bulk actions</option>
+              <option value="star">&#9733; Starred</option>
+              <option value="unstar">&#9734; Un-star</option>
+              <option value="set_cat">Set Category &rarr;</option>
+              <option value="set_proj">Set Project Tag &rarr;</option>
+              <option value="hide">Hide Selected</option>
+              <option value="unhide">Unhide Selected</option>
+              <option value="delete">Delete Selected (Manual)</option>
+            </select>
+            <select name="slf_bulk_cat"><?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?></select>
+            <select name="slf_bulk_proj"><?php foreach ($projs as $p) : ?><option value="<?php echo esc_attr($p); ?>"><?php echo esc_html($p); ?></option><?php endforeach; ?></select>
+            <button type="submit" name="slf_apply_bulk" class="button action">Apply</button>
+          </div>
+          <div>
+            <input type="search" id="slfAdminSearch" placeholder="Search files..." oninput="slfAdminFilter()" style="min-width:220px;">
+            <select id="slfAdminCatFilter" onchange="slfAdminFilter()">
+              <option value="">All Categories</option>
+              <?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr(strtolower($c)); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?>
+            </select>
+          </div>
+        </div>
+
+        <table class="widefat striped" id="slfAdminTable">
+          <thead>
+            <tr>
+              <td class="manage-column column-cb check-column"><input type="checkbox" onclick="document.querySelectorAll('.slf-row-cb').forEach(c=>c.checked=this.checked);"></td>
+              <th title="Starred / Highlighted document" style="cursor:help;">&#9733;</th>
+              <th>Source / Feed</th>
+              <th>Date</th>
+              <th>Title</th>
+              <th>Category</th>
+              <th>Project / Topic</th>
+              <th>File</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+          <?php if (empty($all_files)) : ?>
+            <tr><td colspan="9">No documents yet. Click <strong>+ Add File</strong> or configure a feed in <strong>Settings &amp; Feeds</strong>.</td></tr>
+          <?php else : foreach ($all_files as $f) :
+              $pin_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=pin&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $hide_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=hide&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $del_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=delete&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $edit_url = admin_url('admin.php?page=starlight-files&edit=' . urlencode($f['id']));
+              $pinned   = !empty($f['pinned']);
+              $hidden   = !empty($f['hidden']);
+          ?>
+            <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.45;' : ''; ?>">
+              <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
+              <td><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
+              <td><?php echo esc_html($f['feed'] ?: ucfirst($f['source'] ?? 'manual')); ?></td>
+              <td><?php echo esc_html($f['date']); ?></td>
+              <td><strong><?php echo esc_html($f['title']); ?></strong></td>
+              <td><?php echo esc_html($f['category']); ?></td>
+              <td><?php echo esc_html($f['project']); ?></td>
+              <td><a href="<?php echo esc_url($f['file_url']); ?>" target="_blank"><?php echo esc_html($f['file_ext'] ?: 'PDF'); ?></a></td>
+              <td>
+                <a href="<?php echo esc_url($edit_url); ?>">Edit</a> |
+                <?php if (($f['source'] ?? 'manual') === 'manual') : ?>
+                  <a href="<?php echo esc_url($del_url); ?>" onclick="return confirm('Delete this document?');" style="color:#b91c1c;">Delete</a>
+                <?php else : ?>
+                  <a href="<?php echo esc_url($hide_url); ?>"><?php echo $hidden ? 'Unhide' : 'Hide'; ?></a>
+                <?php endif; ?>
+              </td>
+            </tr>
+          <?php endforeach; endif; ?>
+          </tbody>
+        </table>
+      </form>
+      <script>
+        function slfAdminFilter() {
+          var q = (document.getElementById('slfAdminSearch').value || '').toLowerCase();
+          var c = (document.getElementById('slfAdminCatFilter').value || '').toLowerCase();
+          document.querySelectorAll('#slfAdminTable .slf-admin-row').forEach(function(r) {
+            var cm = (!c || r.getAttribute('data-cat') === c);
+            var tm = (!q || r.innerText.toLowerCase().indexOf(q) !== -1);
+            r.style.display = (cm && tm) ? '' : 'none';
+          });
+        }
+      </script>
       <?php slf_admin_chip_script(); ?>
       <script>
         jQuery(function($){
