@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 1.9.0
+ * Version: 2.0.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -717,6 +717,16 @@ function slf_render_admin_page() {
         echo '<div class="notice notice-success is-dismissible"><p>Document list updated.</p></div>';
     }
 
+    if (isset($_GET['slf_sync_now'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_sync_now')) {
+        $s = slf_get_settings();
+        foreach ($s['feeds'] as $fd) {
+            if (!empty($fd['url']) && preg_match('/(?:folders\/|id=)([a-zA-Z0-9_-]{10,})/', $fd['url'], $gm)) {
+                delete_transient('slf_gdrive_' . md5($gm[1]));
+            }
+        }
+        echo '<div class="notice notice-success is-dismissible"><p>Cloud feeds synced.</p></div>';
+    }
+
     // Standard Bulk Actions
     if (isset($_POST['slf_apply_bulk']) && check_admin_referer('slf_list_bulk') && !empty($_POST['slf_ids']) && is_array($_POST['slf_ids'])) {
         $act = sanitize_key($_POST['slf_bulk_action'] ?? '');
@@ -731,6 +741,12 @@ function slf_render_admin_page() {
                 else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['pinned'] = $val; } unset($f); }
             } elseif ($act === 'hide' || $act === 'unhide') {
                 if ($is_sync) $meta[$tid]['hidden'] = ($act === 'hide') ? 1 : 0;
+            } elseif ($act === 'clear_cat') {
+                if ($is_sync) $meta[$tid]['category'] = 'Uncategorized';
+                else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['category'] = 'Uncategorized'; } unset($f); }
+            } elseif ($act === 'clear_proj') {
+                if ($is_sync) $meta[$tid]['project'] = 'Untagged';
+                else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['project'] = 'Untagged'; } unset($f); }
             } elseif ($act === 'set_cat' && $set_cat !== '') {
                 if ($is_sync) $meta[$tid]['category'] = $set_cat;
                 else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['category'] = $set_cat; } unset($f); }
@@ -815,6 +831,7 @@ function slf_render_admin_page() {
     }
 
     $all_files = slf_get_files(true);
+    $view      = sanitize_key($_GET['view'] ?? 'all');
     $edit_item = null;
     if (isset($_GET['edit'])) {
         $eid = sanitize_text_field($_GET['edit']);
@@ -822,77 +839,97 @@ function slf_render_admin_page() {
             if ($af['id'] === $eid) { $edit_item = $af; break; }
         }
     }
+    $sync_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_sync_now=1'), 'slf_sync_now');
     ?>
     <div class="wrap">
-      <h1 class="wp-heading-inline">&#128196; Starlight Files</h1>
-      <button type="button" class="page-title-action" onclick="document.getElementById('slf-add-drawer').style.display=(document.getElementById('slf-add-drawer').style.display==='none'?'block':'none');">+ Add File</button>
-      <button type="button" class="page-title-action" onclick="document.getElementById('slf-bulk-drawer').style.display=(document.getElementById('slf-bulk-drawer').style.display==='none'?'block':'none');">Bulk Upload</button>
+      <h1 class="wp-heading-inline">&#9733; Starlight &mdash; Files</h1>
+      <button type="button" class="page-title-action" onclick="document.getElementById('slf-add-modal').style.display='flex';">+ Add File</button>
+      <button type="button" class="page-title-action" onclick="document.getElementById('slf-bulk-modal').style.display='flex';">Bulk Upload</button>
+      <a href="<?php echo esc_url($sync_url); ?>" class="page-title-action">Sync Cloud Feeds</a>
+      <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files-settings')); ?>" class="page-title-action">Settings &amp; Feeds</a>
       <hr class="wp-header-end">
 
-      <div id="slf-bulk-drawer" style="display:none;background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;margin:14px 0;">
-        <form method="post" enctype="multipart/form-data">
-          <?php wp_nonce_field('slf_bulk_form'); ?>
+      <div id="slf-bulk-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.5);z-index:100000;align-items:center;justify-content:center;padding:20px;">
+        <div style="background:#fff;border-radius:8px;max-width:640px;width:100%;padding:24px;box-shadow:0 20px 45px rgba(0,0,0,0.25);max-height:90vh;overflow-y:auto;">
           <h2 style="margin-top:0;">Bulk Upload to Server Folder</h2>
-          <p><strong>Category:</strong></p>
-          <?php slf_render_chip_picker('bulk_category', array_merge(array('Auto-Detect from Filename', 'Uncategorized'), $cats), 'Auto-Detect from Filename'); ?>
-          <p style="margin-top:12px;"><strong>Project / Topic:</strong></p>
-          <?php slf_render_chip_picker('bulk_project', array_merge(array('Auto-Detect from Filename', 'Untagged'), $projs), 'Auto-Detect from Filename'); ?>
-          <p style="margin-top:14px;"><input type="file" name="slf_bulk_files[]" multiple required></p>
-          <p><button type="submit" name="slf_bulk_upload" class="button button-primary">Upload Files</button></p>
-        </form>
+          <form method="post" enctype="multipart/form-data">
+            <?php wp_nonce_field('slf_bulk_form'); ?>
+            <p><strong>Category:</strong></p>
+            <?php slf_render_chip_picker('bulk_category', array_merge(array('Auto-Detect from Filename', 'Uncategorized'), $cats), 'Auto-Detect from Filename'); ?>
+            <p style="margin-top:12px;"><strong>Project / Topic:</strong></p>
+            <?php slf_render_chip_picker('bulk_project', array_merge(array('Auto-Detect from Filename', 'Untagged'), $projs), 'Auto-Detect from Filename'); ?>
+            <p style="margin-top:14px;"><input type="file" name="slf_bulk_files[]" multiple required></p>
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
+              <button type="button" class="button" onclick="document.getElementById('slf-bulk-modal').style.display='none';">Cancel</button>
+              <button type="submit" name="slf_bulk_upload" class="button button-primary">Upload Files</button>
+            </div>
+          </form>
+        </div>
       </div>
 
-      <div id="slf-add-drawer" style="display:<?php echo $edit_item ? 'block' : 'none'; ?>;background:#fff;padding:20px;border:1px solid #ccd0d4;border-radius:6px;margin:14px 0;max-width:780px;">
-        <h2 style="margin-top:0;"><?php echo $edit_item ? 'Edit Document (' . esc_html(ucfirst($edit_item['source'] ?? 'manual')) . ')' : 'Add Individual File (External Link or Media Library)'; ?></h2>
-        <form method="post">
-          <?php wp_nonce_field('slf_save_form'); ?>
-          <input type="hidden" name="id" value="<?php echo esc_attr($edit_item['id'] ?? ''); ?>">
-          <input type="hidden" name="edit_source" value="<?php echo esc_attr($edit_item['source'] ?? 'manual'); ?>">
-          <table class="form-table">
-            <tr><th><label>Document Date</label></th><td><input type="date" name="date" required value="<?php echo esc_attr($edit_item['date'] ?? current_time('Y-m-d')); ?>"></td></tr>
-            <tr><th><label>Document Title</label></th><td><input type="text" name="title" class="large-text" required value="<?php echo esc_attr($edit_item['title'] ?? ''); ?>"></td></tr>
-            <tr><th><label>Category</label></th><td><?php slf_render_chip_picker('category', array_merge(array('Uncategorized'), $cats), $edit_item['category'] ?? 'Uncategorized'); ?></td></tr>
-            <tr><th><label>Project / Topic</label></th><td><?php slf_render_chip_picker('project', array_merge(array('Untagged'), $projs), $edit_item['project'] ?? 'Untagged'); ?></td></tr>
+      <div id="slf-add-modal" style="display:<?php echo $edit_item ? 'flex' : 'none'; ?>;position:fixed;inset:0;background:rgba(15,23,42,0.5);z-index:100000;align-items:center;justify-content:center;padding:20px;">
+        <div style="background:#fff;border-radius:8px;max-width:660px;width:100%;padding:24px;box-shadow:0 20px 45px rgba(0,0,0,0.25);max-height:90vh;overflow-y:auto;">
+          <h2 style="margin-top:0;"><?php echo $edit_item ? 'Edit File (' . esc_html(ucfirst($edit_item['source'] ?? 'manual')) . ')' : 'Add File'; ?></h2>
+          <form method="post">
+            <?php wp_nonce_field('slf_save_form'); ?>
+            <input type="hidden" name="id" value="<?php echo esc_attr($edit_item['id'] ?? ''); ?>">
+            <input type="hidden" name="edit_source" value="<?php echo esc_attr($edit_item['source'] ?? 'manual'); ?>">
+            <p><label><strong>Title *</strong></label><br><input type="text" name="title" class="large-text" required value="<?php echo esc_attr($edit_item['title'] ?? ''); ?>"></p>
+            <p><label><strong>Document Date *</strong></label><br><input type="date" name="date" required value="<?php echo esc_attr($edit_item['date'] ?? current_time('Y-m-d')); ?>"></p>
+            <p><strong>Category</strong></p>
+            <?php slf_render_chip_picker('category', array_merge(array('Uncategorized'), $cats), $edit_item['category'] ?? 'Uncategorized'); ?>
+            <p style="margin-top:12px;"><strong>Project / Topic</strong></p>
+            <?php slf_render_chip_picker('project', array_merge(array('Untagged'), $projs), $edit_item['project'] ?? 'Untagged'); ?>
             <?php if (!$edit_item || ($edit_item['source'] ?? 'manual') === 'manual') : ?>
-            <tr>
-              <th><label>File URL (Google Drive, Dropbox, or Media)</label></th>
-              <td>
-                <input type="url" id="slf_file_url" name="file_url" class="large-text" required value="<?php echo esc_attr($edit_item['file_url'] ?? ''); ?>" placeholder="https://...">
-                <p><button type="button" class="button" id="slf_pick_media">Choose / Upload from Media Library</button></p>
-              </td>
-            </tr>
+            <p style="margin-top:12px;">
+              <label><strong>File URL (Google Drive, Dropbox, or Media) *</strong></label><br>
+              <input type="url" id="slf_file_url" name="file_url" class="large-text" required value="<?php echo esc_attr($edit_item['file_url'] ?? ''); ?>" placeholder="https://...">
+              <button type="button" class="button" id="slf_pick_media" style="margin-top:6px;">Choose / Upload from Media Library</button>
+            </p>
             <?php endif; ?>
-            <tr><th title="Starred / Highlighted document" style="cursor:help;"><label>&#9733;</label></th><td><label title="Starred / Highlighted document"><input type="checkbox" name="pinned" value="1" <?php checked(!empty($edit_item['pinned'])); ?>> <span style="color:#d97706;font-size:16px;">&#9733;</span> <span style="color:#64748b;font-size:12px;">(Starred — pins to top)</span></label></td></tr>
-          </table>
-          <p>
-            <button type="submit" name="slf_save_file" class="button button-primary"><?php echo $edit_item ? 'Update Document' : 'Save Document'; ?></button>
-            <?php if ($edit_item) : ?><a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files')); ?>" class="button" style="margin-left:8px;">Cancel</a><?php endif; ?>
-          </p>
-        </form>
+            <p style="margin-top:12px;"><label><input type="checkbox" name="pinned" value="1" <?php checked(!empty($edit_item['pinned'])); ?>> <span style="color:#d97706;">&#9733;</span> Starred (Pin to top)</label></p>
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
+              <?php if ($edit_item) : ?>
+                <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files')); ?>" class="button">Cancel</a>
+              <?php else : ?>
+                <button type="button" class="button" onclick="document.getElementById('slf-add-modal').style.display='none';">Cancel</button>
+              <?php endif; ?>
+              <button type="submit" name="slf_save_file" class="button button-primary"><?php echo $edit_item ? 'Update File' : 'Save File'; ?></button>
+            </div>
+          </form>
+        </div>
       </div>
 
       <form method="post">
         <?php wp_nonce_field('slf_list_bulk'); ?>
-        <div class="tablenav top" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:10px 0;">
-          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-            <select name="slf_bulk_action">
-              <option value="">Bulk actions</option>
+        <div class="tablenav top" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:12px 0;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <span>
+              <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=all')); ?>" style="text-decoration:none;<?php echo $view === 'all' ? 'font-weight:700;color:#0f172a;' : ''; ?>">All Files</a> |
+              <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=starred')); ?>" style="text-decoration:none;<?php echo $view === 'starred' ? 'font-weight:700;color:#0f172a;' : ''; ?>">Starred Only (&#9733;)</a> |
+              <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=hidden')); ?>" style="text-decoration:none;<?php echo $view === 'hidden' ? 'font-weight:700;color:#0f172a;' : ''; ?>">Hidden</a>
+            </span>
+            <select name="slf_bulk_action" id="slfBulkAct" onchange="slfToggleBulkPickers()">
+              <option value="">Bulk Actions</option>
               <option value="star">&#9733; Starred</option>
               <option value="unstar">&#9734; Un-star</option>
+              <option value="clear_cat">Clear Category (Uncategorized)</option>
+              <option value="clear_proj">Clear Project Tag (Untagged)</option>
               <option value="set_cat">Set Category &rarr;</option>
               <option value="set_proj">Set Project Tag &rarr;</option>
-              <option value="hide">Hide Selected</option>
-              <option value="unhide">Unhide Selected</option>
-              <option value="delete">Delete Selected (Manual)</option>
+              <option value="hide">Hide</option>
+              <option value="unhide">Unhide</option>
+              <option value="delete">Delete (Manual)</option>
             </select>
-            <select name="slf_bulk_cat"><?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?></select>
-            <select name="slf_bulk_proj"><?php foreach ($projs as $p) : ?><option value="<?php echo esc_attr($p); ?>"><?php echo esc_html($p); ?></option><?php endforeach; ?></select>
+            <select name="slf_bulk_cat" id="slfBulkCat" style="display:none;"><?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?></select>
+            <select name="slf_bulk_proj" id="slfBulkProj" style="display:none;"><?php foreach ($projs as $p) : ?><option value="<?php echo esc_attr($p); ?>"><?php echo esc_html($p); ?></option><?php endforeach; ?></select>
             <button type="submit" name="slf_apply_bulk" class="button action">Apply</button>
           </div>
           <div>
-            <input type="search" id="slfAdminSearch" placeholder="Search files..." oninput="slfAdminFilter()" style="min-width:220px;">
+            <input type="search" id="slfAdminSearch" placeholder="Search files..." oninput="slfAdminFilter()" style="min-width:210px;">
             <select id="slfAdminCatFilter" onchange="slfAdminFilter()">
               <option value="">All Categories</option>
+              <option value="uncategorized">Uncategorized</option>
               <?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr(strtolower($c)); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?>
             </select>
           </div>
@@ -902,7 +939,7 @@ function slf_render_admin_page() {
           <thead>
             <tr>
               <td class="manage-column column-cb check-column"><input type="checkbox" onclick="document.querySelectorAll('.slf-row-cb').forEach(c=>c.checked=this.checked);"></td>
-              <th title="Starred / Highlighted document" style="cursor:help;">&#9733;</th>
+              <th title="Starred document" style="cursor:help;">&#9733;</th>
               <th>Source / Feed</th>
               <th>Date</th>
               <th>Title</th>
@@ -913,9 +950,15 @@ function slf_render_admin_page() {
             </tr>
           </thead>
           <tbody>
-          <?php if (empty($all_files)) : ?>
-            <tr><td colspan="9">No documents yet. Click <strong>+ Add File</strong> or configure a feed in <strong>Settings &amp; Feeds</strong>.</td></tr>
-          <?php else : foreach ($all_files as $f) :
+          <?php
+          $filtered_admin = array_values(array_filter($all_files, function ($f) use ($view) {
+              if ($view === 'starred') return !empty($f['pinned']) && empty($f['hidden']);
+              if ($view === 'hidden')  return !empty($f['hidden']);
+              return empty($f['hidden']);
+          }));
+          if (empty($filtered_admin)) : ?>
+            <tr><td colspan="9">No files found. Add a cloud feed in <strong>Settings &amp; Feeds</strong> or click <strong>+ Add File</strong>.</td></tr>
+          <?php else : foreach ($filtered_admin as $f) :
               $pin_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=pin&slf_id=' . urlencode($f['id'])), 'slf_row_action');
               $hide_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=hide&slf_id=' . urlencode($f['id'])), 'slf_row_action');
               $del_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=delete&slf_id=' . urlencode($f['id'])), 'slf_row_action');
@@ -946,6 +989,11 @@ function slf_render_admin_page() {
         </table>
       </form>
       <script>
+        function slfToggleBulkPickers() {
+          var v = document.getElementById('slfBulkAct').value;
+          document.getElementById('slfBulkCat').style.display  = (v === 'set_cat')  ? 'inline-block' : 'none';
+          document.getElementById('slfBulkProj').style.display = (v === 'set_proj') ? 'inline-block' : 'none';
+        }
         function slfAdminFilter() {
           var q = (document.getElementById('slfAdminSearch').value || '').toLowerCase();
           var c = (document.getElementById('slfAdminCatFilter').value || '').toLowerCase();
