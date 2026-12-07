@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.0.0
+ * Version: 2.1.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -45,6 +45,7 @@ function slf_get_settings() {
             );
         }
     }
+    if (!isset($s['exclude_rules']))    $s['exclude_rules'] = '';
     if (!isset($s['folder_infer_cat'])) $s['folder_infer_cat'] = 1;
     if (!isset($s['theme']))            $s['theme'] = 'table';
     if (!isset($s['custom_css']))       $s['custom_css'] = '';
@@ -253,23 +254,56 @@ function slf_fetch_gdrive_public($feed) {
     return $out;
 }
 
+function slf_matches_exclude($title, $source_badge, $rules_str) {
+    if (trim($rules_str) === '') return false;
+    $rules = array_filter(array_map('trim', explode(',', $rules_str)));
+    foreach ($rules as $rule) {
+        if (strpos($rule, ':') !== false) {
+            list($prefix, $pat) = array_map('trim', explode(':', $rule, 2));
+            if (strcasecmp($prefix, $source_badge) !== 0) continue;
+        } else {
+            $pat = $rule;
+        }
+        $regex = '/^' . str_replace(array('\*', '%'), '.*', preg_quote($pat, '/')) . '$/i';
+        if (preg_match($regex, $title)) return true;
+    }
+    return false;
+}
+
 function slf_get_files($include_hidden = false) {
     $manual = get_option(SLF_OPTION_KEY, array());
     if (!is_array($manual)) $manual = array();
     foreach ($manual as &$item) {
         $item['source'] = $item['source'] ?? 'manual';
-        $item['feed']   = $item['feed'] ?? 'manual';
+        $item['feed']   = $item['feed'] ?? 'L';
+        $item['badge']  = 'L';
     }
     unset($item);
 
     $s      = slf_get_settings();
     $synced = slf_scan_local_folder();
+    foreach ($synced as &$sy) { $sy['badge'] = 'S'; }
+    unset($sy);
+
     $gdrive = array();
     foreach ($s['feeds'] as $feed) {
-        $gdrive = array_merge($gdrive, slf_fetch_gdrive_public($feed));
+        $items = slf_fetch_gdrive_public($feed);
+        foreach ($items as &$gd) {
+            $gd['badge'] = $feed['badge'] ?? 'G';
+        }
+        unset($gd);
+        $gdrive = array_merge($gdrive, $items);
     }
 
     $all = array_merge($manual, $synced, $gdrive);
+    $rules = $s['exclude_rules'] ?? '';
+    foreach ($all as &$item) {
+        if (slf_matches_exclude($item['title'] ?? '', $item['badge'] ?? 'L', $rules)) {
+            $item['hidden'] = 1;
+        }
+    }
+    unset($item);
+
     if (!$include_hidden) {
         $all = array_values(array_filter($all, function ($f) { return empty($f['hidden']); }));
     }
@@ -579,6 +613,7 @@ function slf_render_settings_page() {
             $parsed_feeds[] = array(
                 'slug'     => sanitize_title($fname) ?: ('feed-' . ($idx + 1)),
                 'name'     => sanitize_text_field($fname),
+                'badge'    => (strlen($fname) <= 4) ? strtoupper($fname) : 'G',
                 'url'      => $furl,
                 'category' => 'Uncategorized',
                 'project'  => 'Untagged',
@@ -830,7 +865,15 @@ function slf_render_admin_page() {
         }
     }
 
+    if (isset($_POST['slf_save_rules']) && check_admin_referer('slf_rules_form')) {
+        $s = slf_get_settings();
+        $s['exclude_rules'] = sanitize_text_field(wp_unslash($_POST['exclude_rules'] ?? ''));
+        update_option(SLF_SETTINGS_KEY, $s);
+        echo '<div class="notice notice-success is-dismissible"><p>Exclude rules saved.</p></div>';
+    }
+
     $all_files = slf_get_files(true);
+    $s_cur     = slf_get_settings();
     $view      = sanitize_key($_GET['view'] ?? 'all');
     $edit_item = null;
     if (isset($_GET['edit'])) {
@@ -907,18 +950,18 @@ function slf_render_admin_page() {
             <span>
               <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=all')); ?>" style="text-decoration:none;<?php echo $view === 'all' ? 'font-weight:700;color:#0f172a;' : ''; ?>">All Files</a> |
               <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=starred')); ?>" style="text-decoration:none;<?php echo $view === 'starred' ? 'font-weight:700;color:#0f172a;' : ''; ?>">Starred Only (&#9733;)</a> |
-              <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=hidden')); ?>" style="text-decoration:none;<?php echo $view === 'hidden' ? 'font-weight:700;color:#0f172a;' : ''; ?>">Hidden</a>
+              <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files&view=hidden')); ?>" style="text-decoration:none;<?php echo $view === 'hidden' ? 'font-weight:700;color:#0f172a;' : ''; ?>">Muted</a>
             </span>
             <select name="slf_bulk_action" id="slfBulkAct" onchange="slfToggleBulkPickers()">
               <option value="">Bulk Actions</option>
               <option value="star">&#9733; Starred</option>
               <option value="unstar">&#9734; Un-star</option>
+              <option value="hide">Mute (Hide)</option>
+              <option value="unhide">Unmute (Show)</option>
               <option value="clear_cat">Clear Category (Uncategorized)</option>
               <option value="clear_proj">Clear Project Tag (Untagged)</option>
               <option value="set_cat">Set Category &rarr;</option>
               <option value="set_proj">Set Project Tag &rarr;</option>
-              <option value="hide">Hide</option>
-              <option value="unhide">Unhide</option>
               <option value="delete">Delete (Manual)</option>
             </select>
             <select name="slf_bulk_cat" id="slfBulkCat" style="display:none;"><?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?></select>
@@ -934,19 +977,29 @@ function slf_render_admin_page() {
             </select>
           </div>
         </div>
+      </form>
 
+      <form method="post" style="background:#fff;border:1px solid #ccd0d4;padding:8px 12px;border-radius:4px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <?php wp_nonce_field('slf_rules_form'); ?>
+        <strong>Exclude Rules:</strong>
+        <input type="text" name="exclude_rules" value="<?php echo esc_attr($s_cur['exclude_rules'] ?? ''); ?>" placeholder="*draft*, *.tmp, ~*, G:*Internal*" style="flex:1 1 280px;">
+        <button type="submit" name="slf_save_rules" class="button">Save Rules</button>
+        <span style="color:#64748b;font-size:12px;">Comma-separated. Supports * or % wildcards and optional source prefix (e.g. G:*Draft*).</span>
+      </form>
+
+      <form method="post" id="slfBulkTableForm">
+        <?php wp_nonce_field('slf_list_bulk'); ?>
         <table class="widefat striped" id="slfAdminTable">
           <thead>
             <tr>
               <td class="manage-column column-cb check-column"><input type="checkbox" onclick="document.querySelectorAll('.slf-row-cb').forEach(c=>c.checked=this.checked);"></td>
-              <th title="Starred document" style="cursor:help;">&#9733;</th>
-              <th>Source / Feed</th>
+              <th title="Starred document" style="width:28px;text-align:center;cursor:help;">&#9734;</th>
+              <th title="Mute / Hide from frontend" style="width:28px;text-align:center;cursor:help;"><span class="dashicons dashicons-visibility" style="font-size:16px;width:16px;height:16px;"></span></th>
+              <th style="width:60px;">Source</th>
+              <th>File Title</th>
+              <th>Categories / Tags</th>
               <th>Date</th>
-              <th>Title</th>
-              <th>Category</th>
-              <th>Project / Topic</th>
-              <th>File</th>
-              <th>Actions</th>
+              <th style="width:70px;">File</th>
             </tr>
           </thead>
           <tbody>
@@ -957,7 +1010,7 @@ function slf_render_admin_page() {
               return empty($f['hidden']);
           }));
           if (empty($filtered_admin)) : ?>
-            <tr><td colspan="9">No files found. Add a cloud feed in <strong>Settings &amp; Feeds</strong> or click <strong>+ Add File</strong>.</td></tr>
+            <tr><td colspan="8">No files found. Add a cloud feed in <strong>Settings &amp; Feeds</strong> or click <strong>+ Add File</strong>.</td></tr>
           <?php else : foreach ($filtered_admin as $f) :
               $pin_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=pin&slf_id=' . urlencode($f['id'])), 'slf_row_action');
               $hide_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=hide&slf_id=' . urlencode($f['id'])), 'slf_row_action');
@@ -965,29 +1018,47 @@ function slf_render_admin_page() {
               $edit_url = admin_url('admin.php?page=starlight-files&edit=' . urlencode($f['id']));
               $pinned   = !empty($f['pinned']);
               $hidden   = !empty($f['hidden']);
+              $badge    = $f['badge'] ?? 'L';
+              $b_color  = ($badge === 'G') ? '#1d4ed8' : (($badge === 'S') ? '#15803d' : '#475569');
           ?>
-            <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.45;' : ''; ?>">
+            <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.5;' : ''; ?>">
               <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
-              <td><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
-              <td><?php echo esc_html($f['feed'] ?: ucfirst($f['source'] ?? 'manual')); ?></td>
-              <td><?php echo esc_html($f['date']); ?></td>
-              <td><strong><?php echo esc_html($f['title']); ?></strong></td>
-              <td><?php echo esc_html($f['category']); ?></td>
-              <td><?php echo esc_html($f['project']); ?></td>
-              <td><a href="<?php echo esc_url($f['file_url']); ?>" target="_blank"><?php echo esc_html($f['file_ext'] ?: 'PDF'); ?></a></td>
+              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
+              <td style="text-align:center;"><a href="<?php echo esc_url($hide_url); ?>" style="text-decoration:none;color:<?php echo $hidden ? '#b91c1c' : '#64748b'; ?>;" title="<?php echo $hidden ? 'Muted (Click to show)' : 'Visible (Click to mute)'; ?>"><span class="dashicons <?php echo $hidden ? 'dashicons-hidden' : 'dashicons-visibility'; ?>"></span></a></td>
+              <td><span title="<?php echo esc_attr($f['feed'] ?: $f['source']); ?>" style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:#fff;background:<?php echo esc_attr($b_color); ?>;"><?php echo esc_html($badge); ?></span></td>
               <td>
-                <a href="<?php echo esc_url($edit_url); ?>">Edit</a> |
-                <?php if (($f['source'] ?? 'manual') === 'manual') : ?>
-                  <a href="<?php echo esc_url($del_url); ?>" onclick="return confirm('Delete this document?');" style="color:#b91c1c;">Delete</a>
-                <?php else : ?>
-                  <a href="<?php echo esc_url($hide_url); ?>"><?php echo $hidden ? 'Unhide' : 'Hide'; ?></a>
+                <strong><?php echo esc_html($f['title']); ?></strong>
+                <div class="row-actions">
+                  <span class="edit"><a href="<?php echo esc_url($edit_url); ?>">Edit</a></span>
+                  <?php if (($f['source'] ?? 'manual') === 'manual') : ?>
+                    | <span class="delete"><a href="<?php echo esc_url($del_url); ?>" onclick="return confirm('Delete this document?');">Delete</a></span>
+                  <?php endif; ?>
+                </div>
+              </td>
+              <td>
+                <span style="display:inline-block;background:#ecfdf5;color:#15803d;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;"><?php echo esc_html($f['category']); ?></span>
+                <?php if (!empty($f['project']) && $f['project'] !== 'Untagged') : ?>
+                  <span style="display:inline-block;background:#f1f5f9;color:#334155;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;margin-left:3px;"><?php echo esc_html($f['project']); ?></span>
                 <?php endif; ?>
               </td>
+              <td><?php echo esc_html($f['date']); ?></td>
+              <td><a href="<?php echo esc_url($f['file_url']); ?>" target="_blank" class="button button-small"><?php echo esc_html($f['file_ext'] ?: 'PDF'); ?></a></td>
             </tr>
           <?php endforeach; endif; ?>
           </tbody>
         </table>
       </form>
+      <script>
+        // Sync bulk form submit with table checkboxes
+        document.querySelector('form button[name="slf_apply_bulk"]').closest('form').addEventListener('submit', function(e) {
+          var form = this;
+          document.querySelectorAll('#slfAdminTable .slf-row-cb:checked').forEach(function(cb) {
+            var h = document.createElement('input');
+            h.type = 'hidden'; h.name = 'slf_ids[]'; h.value = cb.value;
+            form.appendChild(h);
+          });
+        });
+      </script>
       <script>
         function slfToggleBulkPickers() {
           var v = document.getElementById('slfBulkAct').value;
