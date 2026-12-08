@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Starlight Files
- * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.9.0
+ * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Dropbox API / OneDrive Graph API / Server Folder sync, Scheduled Cloud-to-Local Mirroring, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
+ * Version: 2.10.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -47,6 +47,8 @@ function slf_get_settings() {
     }
     if (!isset($s['exclude_rules']))    $s['exclude_rules'] = '';
     if (!isset($s['mirror_cloud']))     $s['mirror_cloud'] = 0;
+    if (!isset($s['dropbox_token']))    $s['dropbox_token'] = '';
+    if (!isset($s['onedrive_token']))   $s['onedrive_token'] = '';
     if (!isset($s['folder_infer_cat'])) $s['folder_infer_cat'] = 1;
     if (!isset($s['theme']))            $s['theme'] = 'table';
     if (!isset($s['accent_color']))     $s['accent_color'] = '#15803d';
@@ -91,31 +93,69 @@ add_action('init', function () {
     }
 });
 
-function slf_mirror_remote_file($id, $url, $filename) {
-    if (empty($url) || strpos($url, '#') === 0) return false;
-    $dl_url = $url;
-    if (preg_match('#drive\.google\.com/file/d/([^/]+)#', $url, $gm)) {
-        $dl_url = 'https://drive.google.com/uc?export=download&id=' . rawurlencode($gm[1]);
-    } elseif (stripos($url, 'dropbox.com') !== false) {
-        $dl_url = preg_replace('/([?&])dl=0\b/', '$1dl=1', $url);
-        if (strpos($dl_url, 'dl=1') === false) {
-            $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'dl=1';
+function slf_is_synced_id($id) {
+    return (strpos($id, 'sync_') === 0 || strpos($id, 'gd_') === 0 || strpos($id, 'dbx_') === 0 || strpos($id, 'od_') === 0);
+}
+
+function slf_clear_feed_transients($feeds) {
+    if (!is_array($feeds)) return;
+    foreach ($feeds as $fd) {
+        $u = $fd['url'] ?? '';
+        if ($u === '') continue;
+        if (preg_match('/(?:folders\/|id=)([a-zA-Z0-9_-]{10,})/', $u, $gm)) {
+            delete_transient('slf_gdrive_' . md5($gm[1]));
         }
-    } elseif (stripos($url, '1drv.ms') !== false || stripos($url, 'onedrive.live.com') !== false || stripos($url, 'sharepoint.com') !== false) {
-        if (stripos($url, '1drv.ms') !== false) {
-            $head = wp_remote_head($url, array('timeout' => 10, 'redirection' => 5));
-            if (!is_wp_error($head) && !empty($head['http_response'])) {
-                $eff = $head['http_response']->get_response_object()->url ?? '';
-                if ($eff) $dl_url = $eff;
+        delete_transient('slf_dbx_' . md5($u));
+        delete_transient('slf_od_' . md5($u));
+    }
+}
+
+function slf_mirror_remote_file($id, $url, $filename, $extra = array()) {
+    if (empty($url) || strpos($url, '#') === 0) return false;
+    $resp = null;
+
+    if (!empty($extra['dropbox_shared_url']) && !empty($extra['dropbox_path']) && !empty($extra['dropbox_token'])) {
+        $resp = wp_remote_post('https://content.dropboxapi.com/2/sharing/get_shared_link_file', array(
+            'timeout' => 30,
+            'headers' => array(
+                'Authorization'   => 'Bearer ' . $extra['dropbox_token'],
+                'Dropbox-API-Arg' => wp_json_encode(array(
+                    'url'  => $extra['dropbox_shared_url'],
+                    'path' => $extra['dropbox_path'],
+                )),
+            ),
+        ));
+    } else {
+        $dl_url = $url;
+        if (preg_match('#drive\.google\.com/file/d/([^/]+)#', $url, $gm)) {
+            $dl_url = 'https://drive.google.com/uc?export=download&id=' . rawurlencode($gm[1]);
+        } elseif (stripos($url, 'dropbox.com') !== false) {
+            $dl_url = preg_replace('/([?&])dl=0\b/', '$1dl=1', $url);
+            if (strpos($dl_url, 'dl=1') === false) {
+                $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'dl=1';
+            }
+        } elseif (stripos($url, '1drv.ms') !== false || stripos($url, 'onedrive.live.com') !== false || stripos($url, 'sharepoint.com') !== false) {
+            if (stripos($url, '1drv.ms') !== false) {
+                $head = wp_remote_head($url, array('timeout' => 10, 'redirection' => 5));
+                if (!is_wp_error($head) && !empty($head['http_response'])) {
+                    $eff = $head['http_response']->get_response_object()->url ?? '';
+                    if ($eff) $dl_url = $eff;
+                }
+            }
+            if (stripos($dl_url, 'graph.microsoft.com') === false && stripos($dl_url, 'download.aspx') === false && stripos($dl_url, 'tempauth=') === false) {
+                $dl_url = preg_replace('/([?&])download=0\b/', '$1download=1', $dl_url);
+                if (strpos($dl_url, 'download=1') === false) {
+                    $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'download=1';
+                }
             }
         }
-        $dl_url = preg_replace('/([?&])download=0\b/', '$1download=1', $dl_url);
-        if (strpos($dl_url, 'download=1') === false) {
-            $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'download=1';
+        $args = array('timeout' => 25, 'redirection' => 5);
+        if (!empty($extra['onedrive_token']) && stripos($dl_url, 'graph.microsoft.com') !== false) {
+            $args['headers'] = array('Authorization' => 'Bearer ' . $extra['onedrive_token']);
         }
+        $resp = wp_remote_get($dl_url, $args);
     }
 
-    $resp = wp_remote_get($dl_url, array('timeout' => 25, 'redirection' => 5));
     if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return false;
     $body = wp_remote_retrieve_body($resp);
     if ($body === '' || stripos(substr($body, 0, 256), '<!DOCTYPE html') !== false) return false;
@@ -147,9 +187,19 @@ function slf_run_mirror_sync() {
     if (empty($s['mirror_cloud'])) return 0;
     $count = 0;
     foreach ($s['feeds'] as $feed) {
-        $items = slf_fetch_gdrive_public($feed);
+        $items = slf_fetch_cloud_feed($feed, $s);
         foreach ($items as $it) {
-            if (slf_mirror_remote_file($it['id'], $it['file_url'], $it['raw_name'] ?? ($it['title'] . '.pdf'))) {
+            $extra = array();
+            if (($it['source'] ?? '') === 'dropbox') {
+                $extra = array(
+                    'dropbox_shared_url' => $it['dropbox_shared_url'] ?? '',
+                    'dropbox_path'       => $it['dropbox_path'] ?? '',
+                    'dropbox_token'      => trim($s['dropbox_token'] ?? ''),
+                );
+            } elseif (($it['source'] ?? '') === 'onedrive') {
+                $extra = array('onedrive_token' => trim($s['onedrive_token'] ?? ''));
+            }
+            if (slf_mirror_remote_file($it['id'], $it['file_url'], $it['raw_name'] ?? ($it['title'] . '.pdf'), $extra)) {
                 $count++;
             }
         }
@@ -171,11 +221,9 @@ function slf_run_mirror_sync() {
 
 add_action(SLF_CRON_HOOK, function () {
     $s = slf_get_settings();
+    slf_clear_feed_transients($s['feeds']);
     foreach ($s['feeds'] as $feed) {
-        if (!empty($feed['url']) && preg_match('/(?:folders\/|id=)([a-zA-Z0-9_-]{10,})/', $feed['url'], $gm)) {
-            delete_transient('slf_gdrive_' . md5($gm[1]));
-            slf_fetch_gdrive_public($feed);
-        }
+        slf_fetch_cloud_feed($feed, $s);
     }
     if (!empty($s['mirror_cloud'])) {
         slf_run_mirror_sync();
@@ -341,6 +389,157 @@ function slf_fetch_gdrive_public($feed) {
     return $out;
 }
 
+function slf_fetch_dropbox_folder($feed, $token) {
+    $folder_url = trim($feed['url'] ?? '');
+    $token      = trim($token ?? '');
+    if ($folder_url === '' || $token === '' || stripos($folder_url, 'dropbox.com') === false) return array();
+
+    $cache_key = 'slf_dbx_' . md5($folder_url);
+    $cached    = get_transient($cache_key);
+    if (is_array($cached)) return $cached;
+
+    $headers = array(
+        'Authorization' => 'Bearer ' . $token,
+        'Content-Type'  => 'application/json',
+    );
+    $entries = array();
+    $resp    = wp_remote_post('https://api.dropboxapi.com/2/files/list_folder', array(
+        'timeout' => 15,
+        'headers' => $headers,
+        'body'    => wp_json_encode(array(
+            'path'            => '',
+            'shared_link'     => array('url' => $folder_url),
+            'recursive'       => false,
+            'include_deleted' => false,
+        )),
+    ));
+    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return array();
+
+    $data = json_decode(wp_remote_retrieve_body($resp), true);
+    if (!is_array($data) || empty($data['entries'])) {
+        set_transient($cache_key, array(), 5 * MINUTE_IN_SECONDS);
+        return array();
+    }
+    $entries = $data['entries'];
+    $pages   = 0;
+    while (!empty($data['has_more']) && !empty($data['cursor']) && $pages < 5) {
+        $pages++;
+        $next = wp_remote_post('https://api.dropboxapi.com/2/files/list_folder/continue', array(
+            'timeout' => 15,
+            'headers' => $headers,
+            'body'    => wp_json_encode(array('cursor' => $data['cursor'])),
+        ));
+        if (is_wp_error($next) || wp_remote_retrieve_response_code($next) !== 200) break;
+        $data = json_decode(wp_remote_retrieve_body($next), true);
+        if (!is_array($data) || empty($data['entries'])) break;
+        $entries = array_merge($entries, $data['entries']);
+    }
+
+    $meta = get_option(SLF_META_KEY, array());
+    $out  = array();
+    foreach ($entries as $e) {
+        if (($e['.tag'] ?? '') !== 'file') continue;
+        $raw    = $e['name'] ?? '';
+        if ($raw === '') continue;
+        $mtime  = !empty($e['server_modified']) ? strtotime($e['server_modified']) : 0;
+        $parsed = slf_parse_filename($raw, $mtime);
+        $id     = 'dbx_' . md5(($e['id'] ?? '') !== '' ? $e['id'] : ($folder_url . '/' . $raw));
+        $mm     = $meta[$id] ?? array();
+        $out[]  = array(
+            'id'                 => $id,
+            'raw_name'           => $raw,
+            'source'             => 'dropbox',
+            'feed'               => $feed['slug'] ?? 'dropbox',
+            'badge'              => $feed['badge'] ?? 'D',
+            'dropbox_shared_url' => $folder_url,
+            'dropbox_path'       => '/' . ltrim($raw, '/'),
+            'date'               => $mm['date'] ?? $parsed['date'],
+            'title'              => $mm['title'] ?? $parsed['title'],
+            'category'           => $mm['category'] ?? ($feed['category'] ?: 'Uncategorized'),
+            'project'            => $mm['project'] ?? ($feed['project'] ?: $parsed['project']),
+            'file_url'           => $folder_url,
+            'file_ext'           => $parsed['ext'],
+            'pinned'             => !empty($mm['pinned']) ? 1 : 0,
+            'hidden'             => !empty($mm['hidden']) ? 1 : 0,
+        );
+    }
+    set_transient($cache_key, $out, 15 * MINUTE_IN_SECONDS);
+    return $out;
+}
+
+function slf_fetch_onedrive_folder($feed, $token) {
+    $folder_url = trim($feed['url'] ?? '');
+    $token      = trim($token ?? '');
+    if ($folder_url === '' || $token === '') return array();
+    if (stripos($folder_url, '1drv.ms') === false && stripos($folder_url, 'onedrive.live.com') === false && stripos($folder_url, 'sharepoint.com') === false) {
+        return array();
+    }
+
+    $cache_key = 'slf_od_' . md5($folder_url);
+    $cached    = get_transient($cache_key);
+    if (is_array($cached)) return $cached;
+
+    $share_id = 'u!' . rtrim(strtr(base64_encode($folder_url), '+/', '-_'), '=');
+    $endpoint = 'https://graph.microsoft.com/v1.0/shares/' . rawurlencode($share_id) . '/driveItem/children?$top=200';
+    $resp     = wp_remote_get($endpoint, array(
+        'timeout' => 15,
+        'headers' => array(
+            'Authorization' => 'Bearer ' . $token,
+            'Accept'        => 'application/json',
+        ),
+    ));
+    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return array();
+
+    $data = json_decode(wp_remote_retrieve_body($resp), true);
+    if (!is_array($data) || empty($data['value'])) {
+        set_transient($cache_key, array(), 5 * MINUTE_IN_SECONDS);
+        return array();
+    }
+
+    $meta = get_option(SLF_META_KEY, array());
+    $out  = array();
+    foreach ($data['value'] as $e) {
+        if (!isset($e['file'])) continue;
+        $raw    = $e['name'] ?? '';
+        if ($raw === '') continue;
+        $mtime  = !empty($e['lastModifiedDateTime']) ? strtotime($e['lastModifiedDateTime']) : 0;
+        $parsed = slf_parse_filename($raw, $mtime);
+        $id     = 'od_' . md5(($e['id'] ?? '') !== '' ? $e['id'] : ($folder_url . '/' . $raw));
+        $mm     = $meta[$id] ?? array();
+        $dl     = $e['@microsoft.graph.downloadUrl'] ?? ($e['webUrl'] ?? $folder_url);
+        $out[]  = array(
+            'id'       => $id,
+            'raw_name' => $raw,
+            'source'   => 'onedrive',
+            'feed'     => $feed['slug'] ?? 'onedrive',
+            'badge'    => $feed['badge'] ?? 'O',
+            'date'     => $mm['date'] ?? $parsed['date'],
+            'title'    => $mm['title'] ?? $parsed['title'],
+            'category' => $mm['category'] ?? ($feed['category'] ?: 'Uncategorized'),
+            'project'  => $mm['project'] ?? ($feed['project'] ?: $parsed['project']),
+            'file_url' => $dl,
+            'file_ext' => $parsed['ext'],
+            'pinned'   => !empty($mm['pinned']) ? 1 : 0,
+            'hidden'   => !empty($mm['hidden']) ? 1 : 0,
+        );
+    }
+    set_transient($cache_key, $out, 15 * MINUTE_IN_SECONDS);
+    return $out;
+}
+
+function slf_fetch_cloud_feed($feed, $settings = null) {
+    if (!is_array($settings)) $settings = slf_get_settings();
+    $u = $feed['url'] ?? '';
+    if ($u === '') return array();
+    if (stripos($u, 'dropbox.com') !== false) {
+        return slf_fetch_dropbox_folder($feed, $settings['dropbox_token'] ?? '');
+    }
+    if (stripos($u, '1drv.ms') !== false || stripos($u, 'onedrive.live.com') !== false || stripos($u, 'sharepoint.com') !== false) {
+        return slf_fetch_onedrive_folder($feed, $settings['onedrive_token'] ?? '');
+    }
+    return slf_fetch_gdrive_public($feed);
+}
+
 function slf_matches_exclude($title, $source_badge, $rules_str) {
     if (trim($rules_str) === '') return false;
     $rules = array_filter(array_map('trim', explode(',', $rules_str)));
@@ -376,17 +575,19 @@ function slf_get_files($include_hidden = false) {
     foreach ($synced as &$sy) { $sy['badge'] = 'L'; }
     unset($sy);
 
-    $gdrive = array();
+    $cloud = array();
     foreach ($s['feeds'] as $feed) {
-        $items = slf_fetch_gdrive_public($feed);
-        foreach ($items as &$gd) {
-            $gd['badge'] = $feed['badge'] ?? 'G';
+        $items = slf_fetch_cloud_feed($feed, $s);
+        foreach ($items as &$cf) {
+            if (empty($cf['badge'])) {
+                $cf['badge'] = $feed['badge'] ?? 'G';
+            }
         }
-        unset($gd);
-        $gdrive = array_merge($gdrive, $items);
+        unset($cf);
+        $cloud = array_merge($cloud, $items);
     }
 
-    $all   = array_merge($manual, $synced, $gdrive);
+    $all   = array_merge($manual, $synced, $cloud);
     $meta  = get_option(SLF_META_KEY, array());
     $rules = $s['exclude_rules'] ?? '';
     foreach ($all as &$item) {
@@ -735,16 +936,21 @@ function slf_render_settings_page() {
             }
             $furl = esc_url_raw($furl);
             if ($furl === '') continue;
+            $auto_badge = 'G';
+            if (stripos($furl, 'dropbox.com') !== false) $auto_badge = 'D';
+            elseif (stripos($furl, '1drv.ms') !== false || stripos($furl, 'onedrive.live.com') !== false || stripos($furl, 'sharepoint.com') !== false) $auto_badge = 'O';
             $parsed_feeds[] = array(
                 'slug'     => sanitize_title($fname) ?: ('feed-' . ($idx + 1)),
                 'name'     => sanitize_text_field($fname),
-                'badge'    => (strlen($fname) <= 4) ? strtoupper($fname) : 'G',
+                'badge'    => (strlen($fname) <= 4) ? strtoupper($fname) : $auto_badge,
                 'url'      => $furl,
                 'category' => 'Uncategorized',
                 'project'  => 'Untagged',
             );
         }
         $settings['feeds']            = $parsed_feeds;
+        $settings['dropbox_token']    = sanitize_text_field(wp_unslash($_POST['dropbox_token'] ?? ''));
+        $settings['onedrive_token']   = sanitize_text_field(wp_unslash($_POST['onedrive_token'] ?? ''));
         $settings['sync_freq']        = sanitize_key($_POST['sync_freq'] ?? 'hourly');
         $settings['mirror_cloud']     = !empty($_POST['mirror_cloud']) ? 1 : 0;
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
@@ -757,11 +963,7 @@ function slf_render_settings_page() {
         $settings['last_sync']        = current_time('mysql');
         update_option(SLF_SETTINGS_KEY, $settings);
         slf_reschedule_cron($settings['sync_freq']);
-        foreach ($settings['feeds'] as $fd) {
-            if (!empty($fd['url']) && preg_match('/(?:folders\/|id=)([a-zA-Z0-9_-]{10,})/', $fd['url'], $gm)) {
-                delete_transient('slf_gdrive_' . md5($gm[1]));
-            }
-        }
+        slf_clear_feed_transients($settings['feeds']);
         if (!empty($settings['mirror_cloud'])) {
             slf_run_mirror_sync();
         }
@@ -781,9 +983,24 @@ function slf_render_settings_page() {
       <div style="background:#fff;padding:18px 20px;border:1px solid #ccd0d4;border-radius:6px;margin-bottom:14px;">
         <h2 style="margin-top:0;">1. Cloud &amp; Local Feeds</h2>
         <p><strong>Local Auto-Sync Folder:</strong> <code><?php echo esc_html($dir_info['path']); ?></code> &rarr; <code>[starlight_files feed="local"]</code></p>
-        <p style="margin-bottom:6px;"><strong>Cloud Feed URLs</strong></p>
-        <textarea name="feeds_text" form="slf-settings-main-form" rows="3" class="large-text code" placeholder="G | https://drive.google.com/drive/folders/..."><?php echo esc_textarea($feeds_text); ?></textarea>
-        <p style="color:#64748b;font-size:12px;margin-top:6px;">One feed per line (<code>Feed Name | https://drive.google.com/drive/folders/...</code>).<?php if (!empty($settings['feeds'])) : ?> Shortcodes: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
+        <p style="margin-bottom:6px;"><strong>Cloud Feed URLs (Google Drive, Dropbox, or OneDrive Shared Folders)</strong></p>
+        <textarea name="feeds_text" form="slf-settings-main-form" rows="3" class="large-text code" placeholder="G | https://drive.google.com/drive/folders/...&#10;D | https://www.dropbox.com/scl/fo/...&#10;O | https://1drv.ms/f/..."><?php echo esc_textarea($feeds_text); ?></textarea>
+        <p style="color:#64748b;font-size:12px;margin-top:6px;">One feed per line (<code>Feed Name | Folder URL</code>). Google Drive public folders need no API key; Dropbox &amp; OneDrive folders use the API tokens below.<?php if (!empty($settings['feeds'])) : ?> Shortcodes: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
+        <details style="margin-top:10px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;" <?php if (!empty($settings['dropbox_token']) || !empty($settings['onedrive_token'])) echo 'open'; ?>>
+          <summary style="font-weight:700;cursor:pointer;font-size:13px;">Cloud Folder API Credentials (Optional &mdash; Required for Dropbox &amp; OneDrive Folders)</summary>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px;">
+            <div>
+              <label><strong>Dropbox API Access Token</strong></label><br>
+              <input type="password" name="dropbox_token" form="slf-settings-main-form" value="<?php echo esc_attr($settings['dropbox_token']); ?>" class="large-text code" autocomplete="new-password" placeholder="sl.u.xxxx...">
+              <span style="display:block;color:#64748b;font-size:11px;margin-top:3px;">Uses <code>files/list_folder</code> &amp; <code>sharing/get_shared_link_file</code> (App Console &rarr; Scoped App with <code>files.metadata.read</code> &amp; <code>sharing.read</code>).</span>
+            </div>
+            <div>
+              <label><strong>OneDrive / Microsoft Graph Access Token</strong></label><br>
+              <input type="password" name="onedrive_token" form="slf-settings-main-form" value="<?php echo esc_attr($settings['onedrive_token']); ?>" class="large-text code" autocomplete="new-password" placeholder="eyJ0eXAiOi...">
+              <span style="display:block;color:#64748b;font-size:11px;margin-top:3px;">Uses Microsoft Graph <code>/v1.0/shares/{shareId}/driveItem/children</code> (Azure App with <code>Files.Read.All</code>).</span>
+            </div>
+          </div>
+        </details>
       </div>
 
       <details style="background:#fff;padding:14px 20px;border:1px solid #ccd0d4;border-radius:6px;margin-bottom:14px;">
@@ -892,7 +1109,7 @@ function slf_render_admin_page() {
         $tid = sanitize_text_field($_GET['slf_id']);
         $act = sanitize_key($_GET['slf_action']);
         if ($act === 'pin') {
-            if (strpos($tid, 'sync_') === 0 || strpos($tid, 'gd_') === 0) {
+            if (slf_is_synced_id($tid)) {
                 $meta[$tid]['pinned'] = empty($meta[$tid]['pinned']) ? 1 : 0;
                 update_option(SLF_META_KEY, $meta);
             } else {
@@ -912,11 +1129,7 @@ function slf_render_admin_page() {
 
     if (isset($_GET['slf_sync_now'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_sync_now')) {
         $s = slf_get_settings();
-        foreach ($s['feeds'] as $fd) {
-            if (!empty($fd['url']) && preg_match('/(?:folders\/|id=)([a-zA-Z0-9_-]{10,})/', $fd['url'], $gm)) {
-                delete_transient('slf_gdrive_' . md5($gm[1]));
-            }
-        }
+        slf_clear_feed_transients($s['feeds']);
         $mirrored = !empty($s['mirror_cloud']) ? slf_run_mirror_sync() : 0;
         echo '<div class="notice notice-success is-dismissible"><p>Cloud feeds synced.' . ($mirrored ? ' Mirrored ' . intval($mirrored) . ' file(s) locally.' : '') . '</p></div>';
     }
@@ -928,7 +1141,7 @@ function slf_render_admin_page() {
         $set_cat  = sanitize_text_field($_POST['slf_bulk_cat'] ?? '');
         $set_proj = sanitize_text_field($_POST['slf_bulk_proj'] ?? '');
         foreach ($ids as $tid) {
-            $is_sync = (strpos($tid, 'sync_') === 0 || strpos($tid, 'gd_') === 0);
+            $is_sync = slf_is_synced_id($tid);
             if ($act === 'star' || $act === 'unstar') {
                 $val = ($act === 'star') ? 1 : 0;
                 if ($is_sync) $meta[$tid]['pinned'] = $val;
@@ -988,7 +1201,7 @@ function slf_render_admin_page() {
     if (isset($_POST['slf_save_file']) && check_admin_referer('slf_save_form')) {
         $edit_source = sanitize_key($_POST['edit_source'] ?? 'manual');
         $id          = sanitize_text_field($_POST['id'] ?? '');
-        if ($id !== '' && ($edit_source === 'folder' || $edit_source === 'gdrive')) {
+        if ($id !== '' && ($edit_source === 'folder' || $edit_source === 'gdrive' || $edit_source === 'dropbox' || $edit_source === 'onedrive')) {
             $meta[$id]['date']     = sanitize_text_field($_POST['date']);
             $meta[$id]['title']    = sanitize_text_field($_POST['title']);
             $meta[$id]['category'] = sanitize_text_field($_POST['category']);
