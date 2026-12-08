@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Dropbox API / OneDrive Graph API / Server Folder sync, Scheduled Cloud-to-Local Mirroring, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.10.0
+ * Version: 2.10.1
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -93,6 +93,23 @@ add_action('init', function () {
     }
 });
 
+function slf_is_allowed_upload($filename) {
+    $name = basename((string) $filename);
+    if ($name === '' || preg_match('/\.(php[0-9]?|phtml|phar|inc|pl|py|jsp|asp|sh|cgi)(\.|$)/i', $name)) {
+        return false;
+    }
+    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    $allowed = array('pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'txt', 'rtf', 'odt', 'ods', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'zip');
+    if (!in_array($ext, $allowed, true)) {
+        return false;
+    }
+    if (function_exists('wp_check_filetype')) {
+        $ft = wp_check_filetype($name);
+        if (empty($ft['ext'])) return false;
+    }
+    return true;
+}
+
 function slf_is_synced_id($id) {
     return (strpos($id, 'sync_') === 0 || strpos($id, 'gd_') === 0 || strpos($id, 'dbx_') === 0 || strpos($id, 'od_') === 0);
 }
@@ -166,6 +183,7 @@ function slf_mirror_remote_file($id, $url, $filename, $extra = array()) {
     if (!file_exists($cache_dir)) wp_mkdir_p($cache_dir);
 
     $safe      = sanitize_file_name($filename ?: ($id . '.pdf'));
+    if (!slf_is_allowed_upload($safe)) return false;
     $dest_name = sanitize_file_name($id) . '_' . $safe;
     $dest_path = trailingslashit($cache_dir) . $dest_name;
     $new_hash  = sha1($body);
@@ -1174,17 +1192,22 @@ function slf_render_admin_page() {
         $chosen_proj = sanitize_text_field($_POST['bulk_project'] ?: 'Auto-Detect from Filename');
         $dir         = slf_get_sync_dir();
         $uploaded_count = 0;
+        $skipped_count  = 0;
         $names = $_FILES['slf_bulk_files']['name'];
         $tmps  = $_FILES['slf_bulk_files']['tmp_name'];
         $errs  = $_FILES['slf_bulk_files']['error'];
         for ($i = 0; $i < count($names); $i++) {
             if ($errs[$i] !== UPLOAD_ERR_OK) continue;
-            $detected = slf_detect_from_filename($names[$i], $cats, $projs);
+            $safe = sanitize_file_name($names[$i]);
+            if (!slf_is_allowed_upload($safe)) {
+                $skipped_count++;
+                continue;
+            }
+            $detected = slf_detect_from_filename($safe, $cats, $projs);
             $cat      = ($chosen_cat === 'Auto-Detect from Filename') ? $detected['category'] : $chosen_cat;
             $project  = ($chosen_proj === 'Auto-Detect from Filename') ? $detected['project'] : $chosen_proj;
             $sub      = trailingslashit($dir['path']) . sanitize_file_name($cat);
             if (!file_exists($sub)) wp_mkdir_p($sub);
-            $safe = sanitize_file_name($names[$i]);
             $dest = trailingslashit($sub) . $safe;
             if (@move_uploaded_file($tmps[$i], $dest)) {
                 $rel = sanitize_file_name($cat) . '/' . $safe;
@@ -1195,7 +1218,11 @@ function slf_render_admin_page() {
             }
         }
         update_option(SLF_META_KEY, $meta);
-        echo '<div class="notice notice-success is-dismissible"><p>Uploaded ' . intval($uploaded_count) . ' file(s).</p></div>';
+        $msg = 'Uploaded ' . intval($uploaded_count) . ' file(s).';
+        if ($skipped_count > 0) {
+            $msg .= ' Skipped ' . intval($skipped_count) . ' unsupported/disallowed file type(s).';
+        }
+        echo '<div class="notice notice-success is-dismissible"><p>' . esc_html($msg) . '</p></div>';
     }
 
     if (isset($_POST['slf_save_file']) && check_admin_referer('slf_save_form')) {
