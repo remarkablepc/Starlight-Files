@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Dropbox API / OneDrive Graph API / Server Folder sync, Scheduled Cloud-to-Local Mirroring, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.10.1
+ * Version: 2.11.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -407,10 +407,111 @@ function slf_fetch_gdrive_public($feed) {
     return $out;
 }
 
+function slf_fetch_dropbox_public_zip($feed) {
+    $folder_url = trim($feed['url'] ?? '');
+    if ($folder_url === '' || stripos($folder_url, 'dropbox.com') === false) return array();
+    if (!class_exists('ZipArchive')) return array();
+
+    $cache_key = 'slf_dbx_' . md5($folder_url);
+    $cached    = get_transient($cache_key);
+    if (is_array($cached)) return $cached;
+
+    $dl_url = preg_replace('/([?&])dl=0\b/', '$1dl=1', $folder_url);
+    if (strpos($dl_url, 'dl=1') === false) {
+        $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'dl=1';
+    }
+
+    $resp = wp_remote_get($dl_url, array('timeout' => 45, 'redirection' => 5));
+    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return array();
+    $body = wp_remote_retrieve_body($resp);
+    if (strlen($body) < 22 || substr($body, 0, 2) !== 'PK') return array();
+
+    $dir       = slf_get_sync_dir();
+    $cache_dir = trailingslashit($dir['path']) . 'cloud-cache';
+    $cache_url = trailingslashit($dir['url']) . 'cloud-cache';
+    if (!file_exists($cache_dir)) wp_mkdir_p($cache_dir);
+
+    $tmp_zip = trailingslashit($cache_dir) . 'tmp_' . md5($folder_url) . '.zip';
+    if (file_put_contents($tmp_zip, $body) === false) return array();
+
+    $zip = new ZipArchive();
+    $out = array();
+    if ($zip->open($tmp_zip) === true) {
+        $s          = slf_get_settings();
+        $infer_cat  = !empty($s['folder_infer_cat']);
+        $meta       = get_option(SLF_META_KEY, array());
+        if (!is_array($meta)) $meta = array();
+        $meta_dirty = false;
+
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $stat = $zip->statIndex($i);
+            if (!$stat || empty($stat['name'])) continue;
+            $entry_name = str_replace('\\', '/', $stat['name']);
+            if (substr($entry_name, -1) === '/') continue;
+            if (strpos($entry_name, '__MACOSX/') !== false) continue;
+            $base = basename($entry_name);
+            if ($base === '' || $base[0] === '.') continue;
+            if (!slf_is_allowed_upload($base)) continue;
+
+            $stream = $zip->getFromIndex($i);
+            if ($stream === false) continue;
+
+            $id        = 'dbx_' . md5($folder_url . '/' . $entry_name);
+            $safe      = sanitize_file_name($base);
+            $dest_name = $id . '_' . $safe;
+            $dest_path = trailingslashit($cache_dir) . $dest_name;
+            $new_hash  = sha1($stream);
+            $old_hash  = $meta[$id]['mirror_hash'] ?? '';
+            if ($old_hash !== $new_hash || !file_exists($dest_path)) {
+                file_put_contents($dest_path, $stream);
+                $meta[$id]['mirror_hash'] = $new_hash;
+                $meta_dirty = true;
+            }
+            $local_url = trailingslashit($cache_url) . rawurlencode($dest_name);
+            if (($meta[$id]['mirror_url'] ?? '') !== $local_url) {
+                $meta[$id]['mirror_url'] = $local_url;
+                $meta_dirty = true;
+            }
+
+            $mtime  = !empty($stat['mtime']) ? intval($stat['mtime']) : 0;
+            $parsed = slf_parse_filename($base, $mtime);
+            $sub    = trim(dirname($entry_name), './');
+            $inferred_cat = ($infer_cat && $sub !== '') ? sanitize_text_field(basename($sub)) : '';
+            $mm     = $meta[$id] ?? array();
+
+            $out[] = array(
+                'id'       => $id,
+                'raw_name' => $base,
+                'source'   => 'dropbox',
+                'feed'     => $feed['slug'] ?? 'dropbox',
+                'badge'    => $feed['badge'] ?? 'D',
+                'date'     => $mm['date'] ?? $parsed['date'],
+                'title'    => $mm['title'] ?? $parsed['title'],
+                'category' => $mm['category'] ?? ($inferred_cat !== '' ? $inferred_cat : ($feed['category'] ?: 'Uncategorized')),
+                'project'  => $mm['project'] ?? ($feed['project'] ?: $parsed['project']),
+                'file_url' => $local_url,
+                'file_ext' => $parsed['ext'],
+                'pinned'   => !empty($mm['pinned']) ? 1 : 0,
+                'hidden'   => !empty($mm['hidden']) ? 1 : 0,
+            );
+        }
+        $zip->close();
+        if ($meta_dirty) {
+            update_option(SLF_META_KEY, $meta);
+        }
+    }
+    @unlink($tmp_zip);
+    set_transient($cache_key, $out, 15 * MINUTE_IN_SECONDS);
+    return $out;
+}
+
 function slf_fetch_dropbox_folder($feed, $token) {
     $folder_url = trim($feed['url'] ?? '');
     $token      = trim($token ?? '');
-    if ($folder_url === '' || $token === '' || stripos($folder_url, 'dropbox.com') === false) return array();
+    if ($folder_url === '' || stripos($folder_url, 'dropbox.com') === false) return array();
+    if ($token === '') {
+        return slf_fetch_dropbox_public_zip($feed);
+    }
 
     $cache_key = 'slf_dbx_' . md5($folder_url);
     $cached    = get_transient($cache_key);
@@ -431,7 +532,9 @@ function slf_fetch_dropbox_folder($feed, $token) {
             'include_deleted' => false,
         )),
     ));
-    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return array();
+    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) {
+        return slf_fetch_dropbox_public_zip($feed);
+    }
 
     $data = json_decode(wp_remote_retrieve_body($resp), true);
     if (!is_array($data) || empty($data['entries'])) {
@@ -1003,9 +1106,17 @@ function slf_render_settings_page() {
         <p><strong>Local Auto-Sync Folder:</strong> <code><?php echo esc_html($dir_info['path']); ?></code> &rarr; <code>[starlight_files feed="local"]</code></p>
         <p style="margin-bottom:6px;"><strong>Cloud Feed URLs (Google Drive, Dropbox, or OneDrive Shared Folders)</strong></p>
         <textarea name="feeds_text" form="slf-settings-main-form" rows="3" class="large-text code" placeholder="G | https://drive.google.com/drive/folders/...&#10;D | https://www.dropbox.com/scl/fo/...&#10;O | https://1drv.ms/f/..."><?php echo esc_textarea($feeds_text); ?></textarea>
-        <p style="color:#64748b;font-size:12px;margin-top:6px;">One feed per line (<code>Feed Name | Folder URL</code>). Google Drive public folders need no API key; Dropbox &amp; OneDrive folders use the API tokens below.<?php if (!empty($settings['feeds'])) : ?> Shortcodes: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
+        <p style="color:#64748b;font-size:12px;margin-top:6px;">One feed per line (<code>Feed Name | Folder URL</code>).<?php if (!empty($settings['feeds'])) : ?> Shortcodes: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
+        <div style="margin-top:10px;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #15803d;border-radius:6px;font-size:12.5px;line-height:1.55;color:#14532d;">
+          <strong>How Cloud Sync Works (No API Key vs. API Token):</strong>
+          <ul style="margin:6px 0 0 18px;padding:0;">
+            <li><strong>No API Key Needed:</strong> Individual file links (Google Drive, Dropbox, OneDrive), <strong>Google Drive public folders</strong>, and <strong>public Dropbox folders</strong> (synced automatically via Dropbox&rsquo;s <code>?dl=1</code> folder ZIP, mirrored locally with SHA-1 overwrite detection and full Category/Tag preservation &mdash; best for folders under ~100&ndash;250&nbsp;MB).</li>
+            <li><strong>API Token Recommended (Dropbox):</strong> Recommended for large Dropbox folders (&gt;250&nbsp;MB) so only changed files are fetched instead of re-downloading the full folder ZIP. If a token expires, Starlight Files automatically falls back to the public ZIP sync.</li>
+            <li><strong>API Token Required (OneDrive / SharePoint Folders):</strong> Microsoft does not provide an anonymous folder list/ZIP endpoint, so OneDrive <em>folders</em> require a Microsoft Graph token (individual OneDrive file links need no token).</li>
+          </ul>
+        </div>
         <details style="margin-top:10px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;" <?php if (!empty($settings['dropbox_token']) || !empty($settings['onedrive_token'])) echo 'open'; ?>>
-          <summary style="font-weight:700;cursor:pointer;font-size:13px;">Cloud Folder API Credentials (Optional &mdash; Required for Dropbox &amp; OneDrive Folders)</summary>
+          <summary style="font-weight:700;cursor:pointer;font-size:13px;">Cloud Folder API Credentials (Optional &mdash; Recommended for Large Dropbox Folders; Required for OneDrive Folders)</summary>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px;">
             <div>
               <label><strong>Dropbox API Access Token</strong></label><br>
