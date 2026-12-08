@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.7.0
+ * Version: 2.8.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -46,6 +46,7 @@ function slf_get_settings() {
         }
     }
     if (!isset($s['exclude_rules']))    $s['exclude_rules'] = '';
+    if (!isset($s['mirror_cloud']))     $s['mirror_cloud'] = 0;
     if (!isset($s['folder_infer_cat'])) $s['folder_infer_cat'] = 1;
     if (!isset($s['theme']))            $s['theme'] = 'table';
     if (!isset($s['accent_color']))     $s['accent_color'] = '#15803d';
@@ -90,6 +91,72 @@ add_action('init', function () {
     }
 });
 
+function slf_mirror_remote_file($id, $url, $filename) {
+    if (empty($url) || strpos($url, '#') === 0) return false;
+    $dl_url = $url;
+    if (preg_match('#drive\.google\.com/file/d/([^/]+)#', $url, $gm)) {
+        $dl_url = 'https://drive.google.com/uc?export=download&id=' . rawurlencode($gm[1]);
+    } elseif (stripos($url, 'dropbox.com') !== false) {
+        $dl_url = preg_replace('/([?&])dl=0\b/', '$1dl=1', $url);
+        if (strpos($dl_url, 'dl=1') === false) {
+            $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'dl=1';
+        }
+    }
+
+    $resp = wp_remote_get($dl_url, array('timeout' => 25, 'redirection' => 5));
+    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return false;
+    $body = wp_remote_retrieve_body($resp);
+    if ($body === '' || stripos(substr($body, 0, 256), '<!DOCTYPE html') !== false) return false;
+
+    $dir        = slf_get_sync_dir();
+    $cache_dir  = trailingslashit($dir['path']) . 'cloud-cache';
+    $cache_url  = trailingslashit($dir['url']) . 'cloud-cache';
+    if (!file_exists($cache_dir)) wp_mkdir_p($cache_dir);
+
+    $safe      = sanitize_file_name($filename ?: ($id . '.pdf'));
+    $dest_name = sanitize_file_name($id) . '_' . $safe;
+    $dest_path = trailingslashit($cache_dir) . $dest_name;
+    $new_hash  = sha1($body);
+
+    $meta = get_option(SLF_META_KEY, array());
+    if (!is_array($meta)) $meta = array();
+    $old_hash = $meta[$id]['mirror_hash'] ?? '';
+    if ($old_hash !== $new_hash || !file_exists($dest_path)) {
+        file_put_contents($dest_path, $body);
+        $meta[$id]['mirror_hash'] = $new_hash;
+    }
+    $meta[$id]['mirror_url'] = trailingslashit($cache_url) . rawurlencode($dest_name);
+    update_option(SLF_META_KEY, $meta);
+    return $meta[$id]['mirror_url'];
+}
+
+function slf_run_mirror_sync() {
+    $s = slf_get_settings();
+    if (empty($s['mirror_cloud'])) return 0;
+    $count = 0;
+    foreach ($s['feeds'] as $feed) {
+        $items = slf_fetch_gdrive_public($feed);
+        foreach ($items as $it) {
+            if (slf_mirror_remote_file($it['id'], $it['file_url'], $it['raw_name'] ?? ($it['title'] . '.pdf'))) {
+                $count++;
+            }
+        }
+    }
+    $manual = get_option(SLF_OPTION_KEY, array());
+    if (is_array($manual)) {
+        foreach ($manual as $m) {
+            $u = $m['file_url'] ?? '';
+            if (stripos($u, 'drive.google.com') !== false || stripos($u, 'dropbox.com') !== false) {
+                $ext = strtolower($m['file_ext'] ?? 'pdf');
+                if (slf_mirror_remote_file($m['id'], $u, sanitize_title($m['title'] ?? $m['id']) . '.' . $ext)) {
+                    $count++;
+                }
+            }
+        }
+    }
+    return $count;
+}
+
 add_action(SLF_CRON_HOOK, function () {
     $s = slf_get_settings();
     foreach ($s['feeds'] as $feed) {
@@ -97,6 +164,9 @@ add_action(SLF_CRON_HOOK, function () {
             delete_transient('slf_gdrive_' . md5($gm[1]));
             slf_fetch_gdrive_public($feed);
         }
+    }
+    if (!empty($s['mirror_cloud'])) {
+        slf_run_mirror_sync();
     }
     $s['last_sync'] = current_time('mysql');
     update_option(SLF_SETTINGS_KEY, $s);
@@ -188,6 +258,7 @@ function slf_scan_local_folder() {
 
         $full  = str_replace('\\', '/', $file->getPathname());
         $rel   = ltrim(str_replace(str_replace('\\', '/', $base), '', $full), '/');
+        if (strpos($rel, 'cloud-cache/') === 0) continue;
         $parts = explode('/', $rel);
         $cat   = ($infer && count($parts) > 1) ? $parts[0] : 'Uncategorized';
 
@@ -299,9 +370,13 @@ function slf_get_files($include_hidden = false) {
         $gdrive = array_merge($gdrive, $items);
     }
 
-    $all = array_merge($manual, $synced, $gdrive);
+    $all   = array_merge($manual, $synced, $gdrive);
+    $meta  = get_option(SLF_META_KEY, array());
     $rules = $s['exclude_rules'] ?? '';
     foreach ($all as &$item) {
+        if (!empty($s['mirror_cloud']) && !empty($meta[$item['id']]['mirror_url'])) {
+            $item['file_url'] = $meta[$item['id']]['mirror_url'];
+        }
         if (slf_matches_exclude($item['title'] ?? '', $item['badge'] ?? 'L', $rules)) {
             $item['hidden'] = 1;
         }
@@ -655,6 +730,7 @@ function slf_render_settings_page() {
         }
         $settings['feeds']            = $parsed_feeds;
         $settings['sync_freq']        = sanitize_key($_POST['sync_freq'] ?? 'hourly');
+        $settings['mirror_cloud']     = !empty($_POST['mirror_cloud']) ? 1 : 0;
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
         $settings['theme']            = sanitize_key($_POST['theme'] ?? 'table');
         $settings['accent_color']     = sanitize_hex_color($_POST['accent_color'] ?? '#15803d') ?: '#15803d';
@@ -669,6 +745,9 @@ function slf_render_settings_page() {
             if (!empty($fd['url']) && preg_match('/(?:folders\/|id=)([a-zA-Z0-9_-]{10,})/', $fd['url'], $gm)) {
                 delete_transient('slf_gdrive_' . md5($gm[1]));
             }
+        }
+        if (!empty($settings['mirror_cloud'])) {
+            slf_run_mirror_sync();
         }
         echo '<div class="notice notice-success is-dismissible"><p>Settings &amp; feeds saved.</p></div>';
     }
@@ -730,6 +809,7 @@ function slf_render_settings_page() {
         <form id="slf-settings-main-form" method="post" style="margin-top:14px;">
           <?php wp_nonce_field('slf_settings_form'); ?>
           <p><label><input type="checkbox" name="folder_infer_cat" value="1" <?php checked(!empty($settings['folder_infer_cat'])); ?>> Auto-infer Category from subfolder name</label></p>
+          <p><label><input type="checkbox" name="mirror_cloud" value="1" <?php checked(!empty($settings['mirror_cloud'])); ?>> Copy / Mirror Cloud Files (Google Drive &amp; Dropbox) to Local Server on Schedule (preserves Categories, Tags, &#9733;, and &#128065;)</label></p>
           <p>
             <label><strong>Layout Theme:</strong></label> &nbsp;
             <select name="theme">
@@ -821,7 +901,8 @@ function slf_render_admin_page() {
                 delete_transient('slf_gdrive_' . md5($gm[1]));
             }
         }
-        echo '<div class="notice notice-success is-dismissible"><p>Cloud feeds synced.</p></div>';
+        $mirrored = !empty($s['mirror_cloud']) ? slf_run_mirror_sync() : 0;
+        echo '<div class="notice notice-success is-dismissible"><p>Cloud feeds synced.' . ($mirrored ? ' Mirrored ' . intval($mirrored) . ' file(s) locally.' : '') . '</p></div>';
     }
 
     // Standard Bulk Actions
