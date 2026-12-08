@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Starlight Files
  * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Server Folder sync, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.8.0
+ * Version: 2.9.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -101,6 +101,18 @@ function slf_mirror_remote_file($id, $url, $filename) {
         if (strpos($dl_url, 'dl=1') === false) {
             $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'dl=1';
         }
+    } elseif (stripos($url, '1drv.ms') !== false || stripos($url, 'onedrive.live.com') !== false || stripos($url, 'sharepoint.com') !== false) {
+        if (stripos($url, '1drv.ms') !== false) {
+            $head = wp_remote_head($url, array('timeout' => 10, 'redirection' => 5));
+            if (!is_wp_error($head) && !empty($head['http_response'])) {
+                $eff = $head['http_response']->get_response_object()->url ?? '';
+                if ($eff) $dl_url = $eff;
+            }
+        }
+        $dl_url = preg_replace('/([?&])download=0\b/', '$1download=1', $dl_url);
+        if (strpos($dl_url, 'download=1') === false) {
+            $dl_url .= (strpos($dl_url, '?') !== false ? '&' : '?') . 'download=1';
+        }
     }
 
     $resp = wp_remote_get($dl_url, array('timeout' => 25, 'redirection' => 5));
@@ -146,7 +158,7 @@ function slf_run_mirror_sync() {
     if (is_array($manual)) {
         foreach ($manual as $m) {
             $u = $m['file_url'] ?? '';
-            if (stripos($u, 'drive.google.com') !== false || stripos($u, 'dropbox.com') !== false) {
+            if (stripos($u, 'drive.google.com') !== false || stripos($u, 'dropbox.com') !== false || stripos($u, '1drv.ms') !== false || stripos($u, 'onedrive.live.com') !== false || stripos($u, 'sharepoint.com') !== false) {
                 $ext = strtolower($m['file_ext'] ?? 'pdf');
                 if (slf_mirror_remote_file($m['id'], $u, sanitize_title($m['title'] ?? $m['id']) . '.' . $ext)) {
                     $count++;
@@ -350,8 +362,12 @@ function slf_get_files($include_hidden = false) {
     if (!is_array($manual)) $manual = array();
     foreach ($manual as &$item) {
         $item['source'] = $item['source'] ?? 'manual';
-        $item['feed']   = $item['feed'] ?? 'L';
-        $item['badge']  = 'L';
+        $item['feed']   = $item['feed'] ?? 'local';
+        $u              = $item['file_url'] ?? '';
+        if (stripos($u, 'drive.google.com') !== false)      $item['badge'] = 'G';
+        elseif (stripos($u, 'dropbox.com') !== false)       $item['badge'] = 'D';
+        elseif (stripos($u, '1drv.ms') !== false || stripos($u, 'onedrive.live.com') !== false || stripos($u, 'sharepoint.com') !== false) $item['badge'] = 'O';
+        else                                                $item['badge'] = 'L';
     }
     unset($item);
 
@@ -809,7 +825,7 @@ function slf_render_settings_page() {
         <form id="slf-settings-main-form" method="post" style="margin-top:14px;">
           <?php wp_nonce_field('slf_settings_form'); ?>
           <p><label><input type="checkbox" name="folder_infer_cat" value="1" <?php checked(!empty($settings['folder_infer_cat'])); ?>> Auto-infer Category from subfolder name</label></p>
-          <p><label><input type="checkbox" name="mirror_cloud" value="1" <?php checked(!empty($settings['mirror_cloud'])); ?>> Copy / Mirror Cloud Files (Google Drive &amp; Dropbox) to Local Server on Schedule (preserves Categories, Tags, &#9733;, and &#128065;)</label></p>
+          <p><label><input type="checkbox" name="mirror_cloud" value="1" <?php checked(!empty($settings['mirror_cloud'])); ?>> Copy / Mirror Cloud Files (Google Drive, Dropbox &amp; OneDrive) to Local Server on Schedule (preserves Categories, Tags, &#9733;, and &#128065;)</label></p>
           <p>
             <label><strong>Layout Theme:</strong></label> &nbsp;
             <select name="theme">
@@ -1068,7 +1084,7 @@ function slf_render_admin_page() {
             <?php slf_render_chip_picker('project', array_merge(array('Untagged'), $projs), $edit_item['project'] ?? 'Untagged'); ?>
             <?php if (!$edit_item || ($edit_item['source'] ?? 'manual') === 'manual') : ?>
             <p style="margin-top:14px;">
-              <label><strong>File URL (Google Drive, Dropbox, or Media) *</strong></label><br>
+              <label><strong>File URL (Google Drive, Dropbox, OneDrive, or Media) *</strong></label><br>
               <input type="url" id="slf_file_url" name="file_url" class="large-text" required value="<?php echo esc_attr($edit_item['file_url'] ?? ''); ?>" placeholder="https://...">
               <button type="button" class="button" id="slf_pick_media" style="margin-top:6px;">Choose / Upload from Media Library</button>
             </p>
@@ -1162,7 +1178,7 @@ function slf_render_admin_page() {
               $pinned   = !empty($f['pinned']);
               $hidden   = !empty($f['hidden']);
               $badge    = $f['badge'] ?? 'L';
-              $b_color  = ($badge === 'G') ? '#1d4ed8' : '#15803d';
+              $b_color  = ($badge === 'G') ? '#1d4ed8' : (($badge === 'D') ? '#0284c7' : (($badge === 'O') ? '#0369a1' : '#15803d'));
           ?>
             <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.5;' : ''; ?>">
               <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
