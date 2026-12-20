@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Starlight Files
- * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Dropbox API / OneDrive Graph API / Server Folder sync, Scheduled Cloud-to-Local Mirroring, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click ★.
- * Version: 2.11.0
+ * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Dropbox API / OneDrive Graph API / Server Folder sync, Scheduled Cloud-to-Local Mirroring, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click â˜….
+ * Version: 2.12.0
  * Author: RemarkablePC
  * License: GPL-2.0-or-later
  */
@@ -11,6 +11,8 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+define('SLF_VERSION', '2.12.0');
+define('SLF_PLUGIN_FILE', __FILE__);
 define('SLF_OPTION_KEY', 'starlight_files_items');
 define('SLF_META_KEY', 'starlight_files_sync_meta');
 define('SLF_SETTINGS_KEY', 'starlight_files_settings');
@@ -45,10 +47,13 @@ function slf_get_settings() {
             );
         }
     }
-    if (!isset($s['exclude_rules']))    $s['exclude_rules'] = '';
-    if (!isset($s['mirror_cloud']))     $s['mirror_cloud'] = 0;
-    if (!isset($s['dropbox_token']))    $s['dropbox_token'] = '';
-    if (!isset($s['onedrive_token']))   $s['onedrive_token'] = '';
+    if (!isset($s['exclude_rules']))         $s['exclude_rules'] = '';
+    if (!isset($s['mirror_cloud']))          $s['mirror_cloud'] = 0;
+    if (!isset($s['dropbox_token']))         $s['dropbox_token'] = '';
+    if (!isset($s['dropbox_app_key']))       $s['dropbox_app_key'] = '';
+    if (!isset($s['dropbox_app_secret']))    $s['dropbox_app_secret'] = '';
+    if (!isset($s['dropbox_refresh_token'])) $s['dropbox_refresh_token'] = '';
+    if (!isset($s['onedrive_token']))        $s['onedrive_token'] = '';
     if (!isset($s['folder_infer_cat'])) $s['folder_infer_cat'] = 1;
     if (!isset($s['theme']))            $s['theme'] = 'table';
     if (!isset($s['accent_color']))     $s['accent_color'] = '#15803d';
@@ -203,16 +208,20 @@ function slf_mirror_remote_file($id, $url, $filename, $extra = array()) {
 function slf_run_mirror_sync() {
     $s = slf_get_settings();
     if (empty($s['mirror_cloud'])) return 0;
-    $count = 0;
+    $count   = 0;
+    $dbx_tok = '';
     foreach ($s['feeds'] as $feed) {
         $items = slf_fetch_cloud_feed($feed, $s);
         foreach ($items as $it) {
             $extra = array();
             if (($it['source'] ?? '') === 'dropbox') {
+                if ($dbx_tok === '') {
+                    $dbx_tok = slf_get_dropbox_access_token($s);
+                }
                 $extra = array(
                     'dropbox_shared_url' => $it['dropbox_shared_url'] ?? '',
                     'dropbox_path'       => $it['dropbox_path'] ?? '',
-                    'dropbox_token'      => trim($s['dropbox_token'] ?? ''),
+                    'dropbox_token'      => $dbx_tok,
                 );
             } elseif (($it['source'] ?? '') === 'onedrive') {
                 $extra = array('onedrive_token' => trim($s['onedrive_token'] ?? ''));
@@ -505,6 +514,42 @@ function slf_fetch_dropbox_public_zip($feed) {
     return $out;
 }
 
+function slf_get_dropbox_access_token($settings = null) {
+    if (!is_array($settings)) {
+        $settings = slf_get_settings();
+    }
+    $app_key    = trim($settings['dropbox_app_key'] ?? '');
+    $app_secret = trim($settings['dropbox_app_secret'] ?? '');
+    $refresh    = trim($settings['dropbox_refresh_token'] ?? '');
+
+    if ($app_key !== '' && $app_secret !== '' && $refresh !== '') {
+        $tkey   = 'slf_dbx_oauth_tok_' . md5($app_key . '|' . $refresh);
+        $cached = get_transient($tkey);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+        $resp = wp_remote_post('https://api.dropboxapi.com/oauth2/token', array(
+            'timeout' => 15,
+            'body'    => array(
+                'grant_type'    => 'refresh_token',
+                'refresh_token' => $refresh,
+                'client_id'     => $app_key,
+                'client_secret' => $app_secret,
+            ),
+        ));
+        if (!is_wp_error($resp) && wp_remote_retrieve_response_code($resp) === 200) {
+            $data = json_decode(wp_remote_retrieve_body($resp), true);
+            if (!empty($data['access_token']) && is_string($data['access_token'])) {
+                $ttl = max(300, intval($data['expires_in'] ?? 14400) - 900);
+                set_transient($tkey, $data['access_token'], $ttl);
+                return $data['access_token'];
+            }
+        }
+    }
+
+    return trim($settings['dropbox_token'] ?? '');
+}
+
 function slf_fetch_dropbox_folder($feed, $token) {
     $folder_url = trim($feed['url'] ?? '');
     $token      = trim($token ?? '');
@@ -653,7 +698,7 @@ function slf_fetch_cloud_feed($feed, $settings = null) {
     $u = $feed['url'] ?? '';
     if ($u === '') return array();
     if (stripos($u, 'dropbox.com') !== false) {
-        return slf_fetch_dropbox_folder($feed, $settings['dropbox_token'] ?? '');
+        return slf_fetch_dropbox_folder($feed, slf_get_dropbox_access_token($settings));
     }
     if (stripos($u, '1drv.ms') !== false || stripos($u, 'onedrive.live.com') !== false || stripos($u, 'sharepoint.com') !== false) {
         return slf_fetch_onedrive_folder($feed, $settings['onedrive_token'] ?? '');
@@ -1018,10 +1063,71 @@ function slf_render_tax_page() {
 
 function slf_render_settings_page() {
     if (!current_user_can('manage_options')) return;
-    $settings = slf_get_settings();
-    $cats     = slf_get_categories();
-    $projs    = slf_get_projects();
-    $dir_info = slf_get_sync_dir();
+    $settings         = slf_get_settings();
+    $cats             = slf_get_categories();
+    $projs            = slf_get_projects();
+    $dir_info         = slf_get_sync_dir();
+    $dbx_redirect_uri = admin_url('admin.php?page=starlight-files-settings&slf_dbx_oauth=1');
+
+    if (isset($_GET['slf_dbx_disconnect']) && $_GET['slf_dbx_disconnect'] === '1') {
+        check_admin_referer('slf_dbx_disconnect');
+        $old_key = trim($settings['dropbox_app_key'] ?? '');
+        $old_ref = trim($settings['dropbox_refresh_token'] ?? '');
+        if ($old_key !== '' && $old_ref !== '') {
+            delete_transient('slf_dbx_oauth_tok_' . md5($old_key . '|' . $old_ref));
+        }
+        $settings['dropbox_refresh_token'] = '';
+        update_option(SLF_SETTINGS_KEY, $settings);
+        slf_clear_feed_transients($settings['feeds']);
+        echo '<div class="notice notice-info is-dismissible"><p>Dropbox OAuth connection removed. Permanent refresh token cleared.</p></div>';
+    }
+
+    if (isset($_GET['slf_dbx_oauth']) && $_GET['slf_dbx_oauth'] === '1') {
+        $oauth_state = sanitize_text_field(wp_unslash($_GET['state'] ?? ''));
+        if (!wp_verify_nonce($oauth_state, 'slf_dbx_oauth_state')) {
+            echo '<div class="notice notice-error is-dismissible"><p>Dropbox OAuth state check failed. Please try connecting again.</p></div>';
+        } elseif (!empty($_GET['error'])) {
+            $err_msg = sanitize_text_field(wp_unslash($_GET['error_description'] ?? $_GET['error']));
+            echo '<div class="notice notice-error is-dismissible"><p>Dropbox OAuth error: ' . esc_html($err_msg) . '</p></div>';
+        } else {
+            $code       = sanitize_text_field(wp_unslash($_GET['code'] ?? ''));
+            $app_key    = trim($settings['dropbox_app_key'] ?? '');
+            $app_secret = trim($settings['dropbox_app_secret'] ?? '');
+            if ($code !== '' && $app_key !== '' && $app_secret !== '') {
+                $resp = wp_remote_post('https://api.dropboxapi.com/oauth2/token', array(
+                    'timeout' => 15,
+                    'body'    => array(
+                        'grant_type'    => 'authorization_code',
+                        'code'          => $code,
+                        'client_id'     => $app_key,
+                        'client_secret' => $app_secret,
+                        'redirect_uri'  => $dbx_redirect_uri,
+                    ),
+                ));
+                if (is_wp_error($resp)) {
+                    echo '<div class="notice notice-error is-dismissible"><p>Dropbox token exchange failed: ' . esc_html($resp->get_error_message()) . '</p></div>';
+                } else {
+                    $http_code = wp_remote_retrieve_response_code($resp);
+                    $data      = json_decode(wp_remote_retrieve_body($resp), true);
+                    if ($http_code === 200 && !empty($data['refresh_token'])) {
+                        $settings['dropbox_refresh_token'] = sanitize_text_field($data['refresh_token']);
+                        update_option(SLF_SETTINGS_KEY, $settings);
+                        if (!empty($data['access_token'])) {
+                            $ttl = max(300, intval($data['expires_in'] ?? 14400) - 900);
+                            set_transient('slf_dbx_oauth_tok_' . md5($app_key . '|' . $settings['dropbox_refresh_token']), $data['access_token'], $ttl);
+                        }
+                        slf_clear_feed_transients($settings['feeds']);
+                        echo '<div class="notice notice-success is-dismissible"><p><strong>Dropbox connected permanently!</strong> Auto-refreshing OAuth token saved.</p></div>';
+                    } else {
+                        $err_detail = is_array($data) ? ($data['error_description'] ?? ($data['error'] ?? ('HTTP ' . $http_code))) : ('HTTP ' . $http_code);
+                        echo '<div class="notice notice-error is-dismissible"><p>Dropbox token exchange returned an error (' . esc_html($err_detail) . ').</p></div>';
+                    }
+                }
+            } else {
+                echo '<div class="notice notice-error is-dismissible"><p>Please save your Dropbox App Key and App Secret before clicking Connect Dropbox.</p></div>';
+            }
+        }
+    }
 
     if (isset($_POST['slf_add_term']) && check_admin_referer('slf_tax_form')) {
         $kind = sanitize_key($_POST['term_kind'] ?? 'categories');
@@ -1069,9 +1175,17 @@ function slf_render_settings_page() {
                 'project'  => 'Untagged',
             );
         }
-        $settings['feeds']            = $parsed_feeds;
-        $settings['dropbox_token']    = sanitize_text_field(wp_unslash($_POST['dropbox_token'] ?? ''));
-        $settings['onedrive_token']   = sanitize_text_field(wp_unslash($_POST['onedrive_token'] ?? ''));
+        $old_key = trim($settings['dropbox_app_key'] ?? '');
+        $old_ref = trim($settings['dropbox_refresh_token'] ?? '');
+        if ($old_key !== '' && $old_ref !== '') {
+            delete_transient('slf_dbx_oauth_tok_' . md5($old_key . '|' . $old_ref));
+        }
+        $settings['feeds']                 = $parsed_feeds;
+        $settings['dropbox_app_key']       = sanitize_text_field(wp_unslash($_POST['dropbox_app_key'] ?? ''));
+        $settings['dropbox_app_secret']    = sanitize_text_field(wp_unslash($_POST['dropbox_app_secret'] ?? ''));
+        $settings['dropbox_refresh_token'] = sanitize_text_field(wp_unslash($_POST['dropbox_refresh_token'] ?? ''));
+        $settings['dropbox_token']         = sanitize_text_field(wp_unslash($_POST['dropbox_token'] ?? ''));
+        $settings['onedrive_token']        = sanitize_text_field(wp_unslash($_POST['onedrive_token'] ?? ''));
         $settings['sync_freq']        = sanitize_key($_POST['sync_freq'] ?? 'hourly');
         $settings['mirror_cloud']     = !empty($_POST['mirror_cloud']) ? 1 : 0;
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
@@ -1111,17 +1225,51 @@ function slf_render_settings_page() {
           <strong>How Cloud Sync Works (No API Key vs. API Token):</strong>
           <ul style="margin:6px 0 0 18px;padding:0;">
             <li><strong>No API Key Needed:</strong> Individual file links (Google Drive, Dropbox, OneDrive), <strong>Google Drive public folders</strong>, and <strong>public Dropbox folders</strong> (synced automatically via Dropbox&rsquo;s <code>?dl=1</code> folder ZIP, mirrored locally with SHA-1 overwrite detection and full Category/Tag preservation &mdash; best for folders under ~100&ndash;250&nbsp;MB).</li>
-            <li><strong>API Token Recommended (Dropbox):</strong> Recommended for large Dropbox folders (&gt;250&nbsp;MB) so only changed files are fetched instead of re-downloading the full folder ZIP. If a token expires, Starlight Files automatically falls back to the public ZIP sync.</li>
+            <li><strong>API Token Recommended (Dropbox):</strong> Recommended for large Dropbox folders (&gt;250&nbsp;MB) so only changed files are fetched instead of re-downloading the full folder ZIP. Use <strong>1-Click Dropbox OAuth Connect</strong> below for a <strong>never-expiring Refresh Token</strong> (Starlight auto-mints fresh 4-hour tokens silently before every sync, and falls back to public ZIP if disconnected).</li>
             <li><strong>API Token Required (OneDrive / SharePoint Folders):</strong> Microsoft does not provide an anonymous folder list/ZIP endpoint, so OneDrive <em>folders</em> require a Microsoft Graph token (individual OneDrive file links need no token).</li>
           </ul>
         </div>
-        <details style="margin-top:10px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;" <?php if (!empty($settings['dropbox_token']) || !empty($settings['onedrive_token'])) echo 'open'; ?>>
+        <?php
+          $dbx_has_refresh = !empty($settings['dropbox_refresh_token']);
+          $dbx_has_creds   = !empty($settings['dropbox_app_key']) && !empty($settings['dropbox_app_secret']);
+          $dbx_auth_url    = $dbx_has_creds ? add_query_arg(array(
+              'client_id'         => trim($settings['dropbox_app_key']),
+              'response_type'     => 'code',
+              'token_access_type' => 'offline',
+              'redirect_uri'      => $dbx_redirect_uri,
+              'state'             => wp_create_nonce('slf_dbx_oauth_state'),
+          ), 'https://www.dropbox.com/oauth2/authorize') : '';
+          $dbx_disconn_url = wp_nonce_url(admin_url('admin.php?page=starlight-files-settings&slf_dbx_disconnect=1'), 'slf_dbx_disconnect');
+        ?>
+        <details style="margin-top:10px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;" <?php if ($dbx_has_refresh || !empty($settings['dropbox_app_key']) || !empty($settings['dropbox_token']) || !empty($settings['onedrive_token'])) echo 'open'; ?>>
           <summary style="font-weight:700;cursor:pointer;font-size:13px;">Cloud Folder API Credentials (Optional &mdash; Recommended for Large Dropbox Folders; Required for OneDrive Folders)</summary>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px;">
             <div>
-              <label><strong>Dropbox API Access Token</strong></label><br>
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <strong>Dropbox Permanent OAuth 2.0</strong>
+                <?php if ($dbx_has_refresh) : ?>
+                  <span>
+                    <span style="display:inline-block;background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;">&#9679; Connected (Permanent Auto-Refresh)</span>
+                    <a href="<?php echo esc_url($dbx_disconn_url); ?>" style="color:#b91c1c;font-size:11px;margin-left:6px;">Disconnect</a>
+                  </span>
+                <?php elseif ($dbx_has_creds) : ?>
+                  <a href="<?php echo esc_url($dbx_auth_url); ?>" class="button button-primary button-small">Connect Dropbox (1-Click Permanent Auth)</a>
+                <?php else : ?>
+                  <span style="color:#64748b;font-size:11px;">Enter App Key &amp; Secret below, click Save Settings, then click Connect Dropbox.</span>
+                <?php endif; ?>
+              </div>
+              <label style="font-size:12px;"><strong>Dropbox App Key</strong></label><br>
+              <input type="text" name="dropbox_app_key" form="slf-settings-main-form" value="<?php echo esc_attr($settings['dropbox_app_key']); ?>" class="large-text code" autocomplete="off" placeholder="App Key from Dropbox App Console" style="margin-bottom:6px;">
+              <label style="font-size:12px;"><strong>Dropbox App Secret</strong></label><br>
+              <input type="password" name="dropbox_app_secret" form="slf-settings-main-form" value="<?php echo esc_attr($settings['dropbox_app_secret']); ?>" class="large-text code" autocomplete="new-password" placeholder="App Secret from Dropbox App Console" style="margin-bottom:6px;">
+              <label style="font-size:12px;"><strong>Dropbox Refresh Token</strong> <span style="color:#64748b;font-weight:400;">(Auto-filled by 1-Click Connect)</span></label><br>
+              <input type="password" name="dropbox_refresh_token" form="slf-settings-main-form" value="<?php echo esc_attr($settings['dropbox_refresh_token']); ?>" class="large-text code" autocomplete="new-password" placeholder="Never-expiring refresh token..." style="margin-bottom:6px;">
+              <label style="font-size:12px;"><strong>Legacy Short-Lived Access Token</strong> <span style="color:#64748b;font-weight:400;">(Optional Fallback)</span></label><br>
               <input type="password" name="dropbox_token" form="slf-settings-main-form" value="<?php echo esc_attr($settings['dropbox_token']); ?>" class="large-text code" autocomplete="new-password" placeholder="sl.u.xxxx...">
-              <span style="display:block;color:#64748b;font-size:11px;margin-top:3px;">Uses <code>files/list_folder</code> &amp; <code>sharing/get_shared_link_file</code> (App Console &rarr; Scoped App with <code>files.metadata.read</code> &amp; <code>sharing.read</code>).</span>
+              <span style="display:block;color:#64748b;font-size:11px;margin-top:5px;">
+                Scoped App Permissions: <code>files.metadata.read</code> &amp; <code>sharing.read</code>.<br>
+                Add this <strong>OAuth Redirect URI</strong> in Dropbox App Console: <code><?php echo esc_html($dbx_redirect_uri); ?></code>
+              </span>
             </div>
             <div>
               <label><strong>OneDrive / Microsoft Graph Access Token</strong></label><br>
@@ -1533,7 +1681,7 @@ function slf_render_admin_page() {
           ?>
             <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.5;' : ''; ?>">
               <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
-              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
+              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="â˜… Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
               <td style="text-align:center;"><a href="<?php echo esc_url($hide_url); ?>" style="text-decoration:none;color:<?php echo $hidden ? '#b91c1c' : '#64748b'; ?>;" title="<?php echo $hidden ? 'Hidden (Click to show)' : 'Visible (Click to hide)'; ?>"><span class="dashicons <?php echo $hidden ? 'dashicons-hidden' : 'dashicons-visibility'; ?>"></span></a></td>
               <td><span title="<?php echo esc_attr($f['feed'] ?: $f['source']); ?>" style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:#fff;background:<?php echo esc_attr($b_color); ?>;"><?php echo esc_html($badge); ?></span></td>
               <td>
@@ -1603,30 +1751,45 @@ function slf_render_admin_page() {
     <?php
 }
 
-// Lightweight GitHub Releases Updater (remarkablepc/Starlight-Files)
-add_filter('pre_set_site_transient_update_plugins', function ($transient) {
-    if (empty($transient->checked)) return $transient;
-    $plugin_file = plugin_basename(__FILE__);
-    $cur_ver     = $transient->checked[$plugin_file] ?? '2.6.0';
-    $rel         = get_transient('slf_gh_release');
-    if ($rel === false) {
-        $resp = wp_remote_get('https://api.github.com/repos/remarkablepc/Starlight-Files/releases/latest', array('timeout' => 8, 'headers' => array('Accept' => 'application/vnd.github.v3+json')));
-        if (!is_wp_error($resp) && wp_remote_retrieve_response_code($resp) === 200) {
-            $rel = json_decode(wp_remote_retrieve_body($resp), true);
-            set_transient('slf_gh_release', $rel, 6 * HOUR_IN_SECONDS);
-        }
-    }
-    if (is_array($rel) && !empty($rel['tag_name'])) {
-        $new_ver = ltrim($rel['tag_name'], 'v');
-        if (version_compare($new_ver, $cur_ver, '>')) {
-            $transient->response[$plugin_file] = (object) array(
-                'slug'        => 'starlight-files',
-                'plugin'      => $plugin_file,
-                'new_version' => $new_ver,
-                'url'         => $rel['html_url'] ?? 'https://github.com/remarkablepc/Starlight-Files',
-                'package'     => $rel['assets'][0]['browser_download_url'] ?? ($rel['zipball_url'] ?? ''),
+// GitHub Releases Updater (remarkablepc/Starlight-Files)
+require_once plugin_dir_path(__FILE__) . 'includes/class-slf-updater.php';
+SLF_Updater::instance();
+
+function slf_add_plugin_row_meta($links, $file) {
+    $links    = is_array($links) ? $links : (array) $links;
+    $basename = plugin_basename(SLF_PLUGIN_FILE);
+    if ($basename === $file && class_exists('SLF_Updater')) {
+        $updater = SLF_Updater::instance();
+        $update  = $updater->is_update_available();
+        if ($update && is_array($update) && !empty($update['version'])) {
+            $details_url = add_query_arg(
+                array(
+                    'tab'       => 'plugin-information',
+                    'plugin'    => 'starlight-files',
+                    'TB_iframe' => 'true',
+                    'width'     => '600',
+                    'height'    => '500',
+                ),
+                self_admin_url('plugin-install.php')
             );
+
+            $update_url = wp_nonce_url(
+                self_admin_url('update.php?action=upgrade-plugin&plugin=' . rawurlencode($basename)),
+                'upgrade-plugin_' . $basename
+            );
+
+            $update_html = '<span style="display:inline-flex;align-items:center;gap:4px;background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:4px;font-weight:600;font-size:12px;border:1px solid #bae6fd;">' .
+                '<span class="dashicons dashicons-update" style="font-size:14px;width:14px;height:14px;line-height:14px;"></span> ' .
+                sprintf(esc_html__('v%s Available', 'starlight-files'), esc_html($update['version'])) .
+                '</span> ' .
+                '<a href="' . esc_url($details_url) . '" class="thickbox open-plugin-details-modal" aria-label="' . esc_attr__('View release notes', 'starlight-files') . '" style="font-weight:600;color:#0284c7;">' . esc_html__('View Notes', 'starlight-files') . '</a> | ' .
+                '<a href="' . esc_url($update_url) . '" class="update-link" aria-label="' . esc_attr__('Update Starlight Files now', 'starlight-files') . '" style="font-weight:700;color:#059669;">' . esc_html__('Update Now', 'starlight-files') . '</a>';
+
+            array_unshift($links, $update_html);
         }
+
+        $links[] = '<a href="' . esc_url($updater->get_check_url()) . '">' . esc_html__('Check for updates', 'starlight-files') . '</a>';
     }
-    return $transient;
-});
+    return $links;
+}
+add_filter('plugin_row_meta', 'slf_add_plugin_row_meta', 10, 2);

@@ -20,6 +20,7 @@ $newVer = "$maj.$min.$pat"
 
 if (-not $DryRun -and -not $NoBump) {
     $content = $content -replace '(Version:\s*)\d+\.\d+\.\d+', "`${1}$newVer"
+    $content = $content -replace "(define\(\s*'SLF_VERSION',\s*')[^']+(')", "`${1}$newVer`${2}"
     [System.IO.File]::WriteAllText($mainFile, $content, (New-Object System.Text.UTF8Encoding($false)))
     $readmeTxt = Join-Path $root "readme.txt"
     if (Test-Path $readmeTxt) {
@@ -40,6 +41,10 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 foreach ($f in @("starlight-files.php", "uninstall.php", "readme.txt", "README.md", "LICENSE")) {
     $src = Join-Path $root $f
     if (Test-Path $src) { Copy-Item $src (Join-Path $stageDir $f) -Force }
+}
+$includesSrc = Join-Path $root "includes"
+if (Test-Path $includesSrc) {
+    Copy-Item $includesSrc (Join-Path $stageDir "includes") -Recurse -Force
 }
 $zipPath = Join-Path $distDir "starlight-files.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
