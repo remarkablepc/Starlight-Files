@@ -3,3 +3,10 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# Safety Net (Secrets, Client Data, Build & Scratch)
+.env
+.env.*
+*.csv
+*.sql
+scratch/
