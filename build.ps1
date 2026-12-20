@@ -2,6 +2,8 @@ param(
     [switch]$BumpPatch,
     [switch]$BumpMinor,
     [switch]$NoBump,
+    [switch]$NoCommit,
+    [switch]$NoPush,
     [switch]$DryRun,
     [string]$ChangelogNote = "Maintenance release"
 )
@@ -50,3 +52,21 @@ $zipPath = Join-Path $distDir "starlight-files.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 Compress-Archive -Path $stageDir -DestinationPath $zipPath -Force
 Write-Output "BUILT $zipPath (v$newVer)"
+
+if (-not $DryRun -and -not $NoCommit -and -not $NoBump) {
+    git -C $root add -A
+    $dirty = git -C $root status --porcelain
+    if ($dirty) {
+        git -C $root commit -m "Release v$newVer"
+    }
+    git -C $root tag -f -a "v$newVer" -m "Release v$newVer"
+    if (-not $NoPush) {
+        git -C $root push origin main
+        if ($LASTEXITCODE -eq 0) {
+            git -C $root push origin "v$newVer" --force
+            Write-Output "[OK] Pushed main and tag v$newVer to origin"
+        } else {
+            Write-Warning "git push origin main failed; run 'git push' manually."
+        }
+    }
+}
