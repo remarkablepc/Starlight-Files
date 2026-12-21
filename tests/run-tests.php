@@ -277,6 +277,125 @@ try {
 	$GLOBALS['slf_test_upload_basedir'] = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
 }
 
+// 14. 3-Mode Cloud Sync (direct / incremental / mirror), per-feed override, overwrite, safe pruning & reset cache.
+$tmp_mirror = sys_get_temp_dir() . '/slf-mirror-test-' . getmypid();
+$cache_dir  = $tmp_mirror . '/starlight-files/cloud-cache';
+try {
+	$GLOBALS['slf_test_upload_basedir'] = $tmp_mirror;
+	$GLOBALS['slf_test_options']        = array();
+	$GLOBALS['slf_test_transients']     = array();
+
+	// 14a. Mode resolution (global default + per-feed override).
+	$cfg = array( 'sync_mode' => 'incremental', 'feeds' => array() );
+	slf_assert( 'incremental' === slf_resolve_feed_sync_mode( array( 'slug' => 'a' ), $cfg ), 'slf_resolve_feed_sync_mode inherits global default' );
+	slf_assert( 'mirror' === slf_resolve_feed_sync_mode( array( 'slug' => 'a', 'sync_mode' => 'mirror' ), $cfg ), 'slf_resolve_feed_sync_mode honors per-feed override' );
+	slf_assert( 'direct' === slf_resolve_feed_sync_mode( array( 'slug' => 'a', 'sync_mode' => 'direct' ), $cfg ), 'slf_resolve_feed_sync_mode honors direct override' );
+	slf_assert( 'incremental' === slf_resolve_feed_sync_mode( array( 'slug' => 'a', 'sync_mode' => 'bogus' ), $cfg ), 'slf_resolve_feed_sync_mode rejects invalid override value' );
+
+	// 14b. Overwrite on file update via SHA-1 fingerprint.
+	$GLOBALS['slf_test_http_get'] = function () {
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'PDF-VERSION-1' );
+	};
+	$url_v1 = slf_mirror_remote_file( 'gd_upd', 'https://drive.google.com/file/d/upd123/view', 'agenda.pdf', array( 'feed_slug' => 'client-gd' ) );
+	$meta1  = get_option( SLF_META_KEY, array() );
+	$path1  = $cache_dir . '/' . $meta1['gd_upd']['mirror_file'];
+	slf_assert( is_string( $url_v1 ) && 'PDF-VERSION-1' === file_get_contents( $path1 ), 'slf_mirror_remote_file writes initial v1 copy' );
+
+	$GLOBALS['slf_test_http_get'] = function () {
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'PDF-VERSION-2-UPDATED' );
+	};
+	slf_mirror_remote_file( 'gd_upd', 'https://drive.google.com/file/d/upd123/view', 'agenda.pdf', array( 'feed_slug' => 'client-gd' ) );
+	$meta2 = get_option( SLF_META_KEY, array() );
+	slf_assert( 'PDF-VERSION-2-UPDATED' === file_get_contents( $path1 ) && $meta2['gd_upd']['mirror_hash'] !== $meta1['gd_upd']['mirror_hash'], 'slf_mirror_remote_file overwrites local file when SHA-1 changes' );
+
+	// 14c. Incremental mode keeps deleted upstream files locally & in slf_get_files().
+	$GLOBALS['slf_test_options'] = array(
+		SLF_SETTINGS_KEY => array(
+			'sync_mode' => 'incremental',
+			'feeds'     => array(
+				array( 'slug' => 'client-gd', 'name' => 'GD', 'badge' => 'G', 'url' => 'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrSt', 'category' => 'Docs', 'project' => '', 'sync_mode' => 'incremental' ),
+			),
+		),
+		SLF_OPTION_KEY   => array(),
+		SLF_META_KEY     => array(),
+	);
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function ( $url ) {
+		if ( false !== strpos( $url, 'embeddedfolderview' ) ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '<a href="https://drive.google.com/file/d/keepFile111/view"><div class="flip-entry-title">2026-10-01_keep-me.pdf</div></a>',
+			);
+		}
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'KEEP-BYTES' );
+	};
+	$synced_inc = slf_run_mirror_sync();
+	slf_assert( 1 === $synced_inc, 'Incremental sync mirrors upstream file' );
+	$inc_id   = 'gd_' . md5( 'keepFile111' );
+	$inc_meta = get_option( SLF_META_KEY, array() );
+	$inc_path = $cache_dir . '/' . $inc_meta[ $inc_id ]['mirror_file'];
+	slf_assert( file_exists( $inc_path ), 'Incremental sync creates local cached file' );
+
+	// Mark item starred to verify reset preserves user metadata later.
+	$inc_meta[ $inc_id ]['pinned']   = 1;
+	$inc_meta[ $inc_id ]['category'] = 'Board Picks';
+	update_option( SLF_META_KEY, $inc_meta );
+
+	// Next fetch returns empty list -> Incremental keeps local file AND keeps it in slf_get_files().
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function () {
+		return array( 'response' => array( 'code' => 200 ), 'body' => '<html><body>empty</body></html>' );
+	};
+	slf_run_mirror_sync();
+	$inc_files = slf_get_files( false );
+	slf_assert( file_exists( $inc_path ) && count( $inc_files ) === 1 && $inc_id === $inc_files[0]['id'], 'Incremental mode keeps deleted cloud files locally and in full library' );
+
+	// 14d. True Mirror mode: outage guard prevents pruning; healthy empty fetch prunes orphan.
+	$s_mir = get_option( SLF_SETTINGS_KEY, array() );
+	$s_mir['feeds'][0]['sync_mode'] = 'mirror';
+	update_option( SLF_SETTINGS_KEY, $s_mir );
+
+	// Outage (WP_Error) -> MUST NOT prune.
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function () {
+		return new WP_Error( 'http_500', 'Google Drive unavailable' );
+	};
+	slf_run_mirror_sync();
+	slf_assert( file_exists( $inc_path ), 'True Mirror refuses to prune local cache during feed outage' );
+
+	// Healthy empty response -> prunes orphan file & mirror metadata.
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function () {
+		return array( 'response' => array( 'code' => 200 ), 'body' => '<html><body>empty</body></html>' );
+	};
+	slf_run_mirror_sync();
+	$after_prune = get_option( SLF_META_KEY, array() );
+	slf_assert( ! file_exists( $inc_path ) && empty( $after_prune[ $inc_id ]['mirror_url'] ), 'True Mirror prunes deleted cloud file after healthy fetch' );
+	slf_assert( 1 === ( $after_prune[ $inc_id ]['pinned'] ?? 0 ) && 'Board Picks' === ( $after_prune[ $inc_id ]['category'] ?? '' ), 'True Mirror prune preserves pinned & category metadata' );
+
+	// 14e. Reset Mirror Cache & Re-Sync wipes cache, preserves user metadata, and pulls fresh sync.
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function ( $url ) {
+		if ( false !== strpos( $url, 'embeddedfolderview' ) ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '<a href="https://drive.google.com/file/d/keepFile111/view"><div class="flip-entry-title">2026-10-01_keep-me.pdf</div></a>',
+			);
+		}
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'FRESH-BYTES' );
+	};
+	slf_run_mirror_sync();
+	file_put_contents( $cache_dir . '/stale-orphan.pdf', 'stale' );
+	$reset_res = slf_reset_mirror_cache( true );
+	$post_rst  = get_option( SLF_META_KEY, array() );
+	slf_assert( $reset_res['removed_files'] >= 2 && 1 === $reset_res['resynced_files'], 'slf_reset_mirror_cache wipes stale cache and immediately re-syncs' );
+	slf_assert( ! file_exists( $cache_dir . '/stale-orphan.pdf' ), 'slf_reset_mirror_cache removes orphaned files' );
+	slf_assert( 1 === ( $post_rst[ $inc_id ]['pinned'] ?? 0 ) && 'Board Picks' === ( $post_rst[ $inc_id ]['category'] ?? '' ), 'slf_reset_mirror_cache preserves user stars and categories' );
+} finally {
+	$rm_tree( $tmp_mirror );
+	$GLOBALS['slf_test_upload_basedir'] = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
+}
+
 if ( $failed > 0 ) {
 	fwrite( STDERR, "Tests failed: {$failed} failed, {$passed} passed.\n" );
 	exit( 1 );
