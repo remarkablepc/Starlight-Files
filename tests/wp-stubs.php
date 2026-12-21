@@ -13,6 +13,7 @@ $GLOBALS['slf_test_site_transients'] = array();
 $GLOBALS['slf_test_shortcodes']      = array();
 $GLOBALS['slf_test_http_get']        = null;
 $GLOBALS['slf_test_http_post']       = null;
+$GLOBALS['slf_test_upload_basedir']  = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
 
 if ( ! class_exists( 'WP_Error' ) ) {
 	class WP_Error {
@@ -94,9 +95,8 @@ if ( ! function_exists( 'trailingslashit' ) ) {
 }
 if ( ! function_exists( 'wp_upload_dir' ) ) {
 	function wp_upload_dir() {
-		$tmp = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
 		return array(
-			'basedir' => $tmp,
+			'basedir' => $GLOBALS['slf_test_upload_basedir'],
 			'baseurl' => 'http://localhost/wp-content/uploads',
 		);
 	}

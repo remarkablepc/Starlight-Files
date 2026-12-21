@@ -235,6 +235,48 @@ slf_assert( false !== strpos( $table_html, '&#9733;' ), 'Shortcode displays star
 $starred_html = $sc_cb( array( 'theme' => 'cards', 'starred' => 'true' ) );
 slf_assert( false !== strpos( $starred_html, 'slf-cards' ) && false === strpos( $starred_html, 'Unstarred Memo' ), 'Shortcode cards theme honors starred=true filter' );
 
+// 13. slf_scan_local_folder() & slf_get_files() merge, exclude rules, and pinned-first sorting.
+$tmp_uploads = sys_get_temp_dir() . '/slf-local-scan-' . getmypid();
+$sync_dir    = $tmp_uploads . '/starlight-files';
+$rm_tree     = function ( $dir ) use ( &$rm_tree ) {
+	if ( ! is_dir( $dir ) ) { return; }
+	foreach ( array_diff( scandir( $dir ), array( '.', '..' ) ) as $item ) {
+		$p = $dir . '/' . $item;
+		is_dir( $p ) ? $rm_tree( $p ) : @unlink( $p );
+	}
+	@rmdir( $dir );
+};
+try {
+	@mkdir( $sync_dir . '/Minutes', 0777, true );
+	@mkdir( $sync_dir . '/cloud-cache', 0777, true );
+	file_put_contents( $sync_dir . '/Minutes/2026-09-10_council-minutes.pdf', 'pdf' );
+	file_put_contents( $sync_dir . '/2026-09-05_draft-budget.docx', 'docx' );
+	file_put_contents( $sync_dir . '/evil.php', '<?php' );
+	file_put_contents( $sync_dir . '/.htaccess', 'deny' );
+	file_put_contents( $sync_dir . '/cloud-cache/cached.pdf', 'skip' );
+
+	$GLOBALS['slf_test_upload_basedir']              = $tmp_uploads;
+	$GLOBALS['slf_test_options'][ SLF_SETTINGS_KEY ] = array( 'feeds' => array(), 'folder_infer_cat' => 1, 'exclude_rules' => 'Draft*' );
+	$GLOBALS['slf_test_options'][ SLF_OPTION_KEY ]   = array(
+		array( 'id' => 'manual_old', 'date' => '2026-01-01', 'title' => 'Pinned Old Notice', 'category' => 'General', 'project' => 'Untagged', 'file_url' => 'https://example.com/old.pdf', 'file_ext' => 'PDF', 'pinned' => 1, 'hidden' => 0 ),
+	);
+
+	$scanned = slf_scan_local_folder();
+	slf_assert( count( $scanned ) === 2, 'slf_scan_local_folder indexes only allowed non-hidden files outside cloud-cache' );
+	$titles = array_column( $scanned, 'title' );
+	slf_assert( in_array( 'Council Minutes', $titles, true ) && in_array( 'Draft Budget', $titles, true ), 'slf_scan_local_folder parses local filenames cleanly' );
+
+	$visible_merged = slf_get_files( false );
+	slf_assert( count( $visible_merged ) === 2, 'slf_get_files applies exclude_rules to hide Draft* by default' );
+	slf_assert( 'manual_old' === $visible_merged[0]['id'], 'slf_get_files sorts pinned items ahead of newer unpinned items' );
+
+	$all_merged = slf_get_files( true );
+	slf_assert( count( $all_merged ) === 3, 'slf_get_files(true) includes excluded/hidden entries' );
+} finally {
+	$rm_tree( $tmp_uploads );
+	$GLOBALS['slf_test_upload_basedir'] = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
+}
+
 if ( $failed > 0 ) {
 	fwrite( STDERR, "Tests failed: {$failed} failed, {$passed} passed.\n" );
 	exit( 1 );
