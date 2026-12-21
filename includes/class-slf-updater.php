@@ -2,8 +2,8 @@
 /**
  * Starlight Files GitHub Updater
  *
- * Checks GitHub releases for updates, integrates with native WordPress plugin updates
- * and the Plugin Information modal, and delivers clean inline update metadata.
+ * Checks GitHub releases for updates and integrates with native WordPress plugin updates
+ * and the Plugin Information modal.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -43,7 +43,6 @@ class SLF_Updater {
 		add_filter( 'site_transient_update_plugins', array( $this, 'filter_update_plugins' ) );
 		add_filter( 'plugins_api', array( $this, 'filter_plugins_api' ), 20, 3 );
 		add_filter( 'upgrader_post_install', array( $this, 'filter_upgrader_post_install' ), 10, 3 );
-		add_action( 'admin_init', array( $this, 'suppress_plugin_update_row_banner' ), 20 );
 		add_action( 'admin_post_slf_check_updates', array( $this, 'handle_manual_check' ) );
 		add_action( 'admin_notices', array( $this, 'render_check_notice' ) );
 	}
@@ -316,17 +315,6 @@ class SLF_Updater {
 		delete_site_transient( self::TRANSIENT_KEY );
 
 		return $result;
-	}
-
-	/**
-	 * Suppress the default full-width update banner row in favor of the inline row-meta indicator.
-	 */
-	public function suppress_plugin_update_row_banner() {
-		global $pagenow;
-		if ( 'plugins.php' !== $pagenow ) {
-			return;
-		}
-		remove_action( 'after_plugin_row_' . $this->get_basename(), 'wp_plugin_update_row' );
 	}
 }
 }

@@ -1,10 +1,13 @@
 <?php
 /**
  * Plugin Name: Starlight Files
- * Description: Lightweight two-mode searchable public documents & records library ([starlight_files]): File List + Settings + Categories & Tags submenu, Multi-Feed Google Drive / Dropbox API / OneDrive Graph API / Server Folder sync, Scheduled Cloud-to-Local Mirroring, Folder-Category toggle, Chip Picker, Layout Themes, Custom CSS, and 1-click â˜….
- * Version: 2.12.0
- * Author: RemarkablePC
- * License: GPL-2.0-or-later
+ * Plugin URI:  https://github.com/remarkablepc/Starlight-Files
+ * Description: Lightweight searchable documents & records library ([starlight_files]) with Google Drive, Dropbox, OneDrive & server folder sync, cloud-to-local mirroring, categories & tags, themes, and 1-click ★ highlights.
+ * Version:     2.12.0
+ * Author:      RemarkablePC
+ * Author URI:  https://remarkablepc.com/
+ * License:     GPL-2.0-or-later
+ * Text Domain: starlight-files
  */
 
 if (!defined('ABSPATH')) {
@@ -1681,7 +1684,7 @@ function slf_render_admin_page() {
           ?>
             <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.5;' : ''; ?>">
               <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
-              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="â˜… Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
+              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
               <td style="text-align:center;"><a href="<?php echo esc_url($hide_url); ?>" style="text-decoration:none;color:<?php echo $hidden ? '#b91c1c' : '#64748b'; ?>;" title="<?php echo $hidden ? 'Hidden (Click to show)' : 'Visible (Click to hide)'; ?>"><span class="dashicons <?php echo $hidden ? 'dashicons-hidden' : 'dashicons-visibility'; ?>"></span></a></td>
               <td><span title="<?php echo esc_attr($f['feed'] ?: $f['source']); ?>" style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:#fff;background:<?php echo esc_attr($b_color); ?>;"><?php echo esc_html($badge); ?></span></td>
               <td>
@@ -1758,38 +1761,30 @@ SLF_Updater::instance();
 function slf_add_plugin_row_meta($links, $file) {
     $links    = is_array($links) ? $links : (array) $links;
     $basename = plugin_basename(SLF_PLUGIN_FILE);
-    if ($basename === $file && class_exists('SLF_Updater')) {
-        $updater = SLF_Updater::instance();
-        $update  = $updater->is_update_available();
-        if ($update && is_array($update) && !empty($update['version'])) {
-            $details_url = add_query_arg(
-                array(
-                    'tab'       => 'plugin-information',
-                    'plugin'    => 'starlight-files',
-                    'TB_iframe' => 'true',
-                    'width'     => '600',
-                    'height'    => '500',
-                ),
-                self_admin_url('plugin-install.php')
-            );
+    if ($basename === $file) {
+        $sponsor_link = '<a href="' . esc_url('https://github.com/sponsors/remarkablepc?utm_source=starlight-files&utm_medium=plugin-row-meta&utm_campaign=sponsor') . '" target="_blank" rel="noopener noreferrer" style="color: #ea4aaa; font-weight: 600;"><span class="dashicons dashicons-heart" style="font-size: 14px; width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px;"></span>' . esc_html__('Sponsor on GitHub', 'starlight-files') . '</a>';
+        $paypal_link  = '<a href="' . esc_url('https://www.paypal.com/ncp/payment/EKH76RTYHH24S?utm_source=starlight-files&utm_medium=plugin-row-meta&utm_campaign=donate') . '" target="_blank" rel="noopener noreferrer" style="color: #0070ba; font-weight: 600;"><span class="dashicons dashicons-money-alt" style="font-size: 14px; width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px;"></span>' . esc_html__('Donate via PayPal / Venmo', 'starlight-files') . '</a>';
 
-            $update_url = wp_nonce_url(
-                self_admin_url('update.php?action=upgrade-plugin&plugin=' . rawurlencode($basename)),
-                'upgrade-plugin_' . $basename
-            );
-
-            $update_html = '<span style="display:inline-flex;align-items:center;gap:4px;background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:4px;font-weight:600;font-size:12px;border:1px solid #bae6fd;">' .
-                '<span class="dashicons dashicons-update" style="font-size:14px;width:14px;height:14px;line-height:14px;"></span> ' .
-                sprintf(esc_html__('v%s Available', 'starlight-files'), esc_html($update['version'])) .
-                '</span> ' .
-                '<a href="' . esc_url($details_url) . '" class="thickbox open-plugin-details-modal" aria-label="' . esc_attr__('View release notes', 'starlight-files') . '" style="font-weight:600;color:#0284c7;">' . esc_html__('View Notes', 'starlight-files') . '</a> | ' .
-                '<a href="' . esc_url($update_url) . '" class="update-link" aria-label="' . esc_attr__('Update Starlight Files now', 'starlight-files') . '" style="font-weight:700;color:#059669;">' . esc_html__('Update Now', 'starlight-files') . '</a>';
-
-            array_unshift($links, $update_html);
+        $links[] = $sponsor_link;
+        $links[] = $paypal_link;
+        if (class_exists('SLF_Updater') && !SLF_Updater::instance()->is_update_available()) {
+            $links[] = '<a href="' . esc_url(SLF_Updater::instance()->get_check_url()) . '">' . esc_html__('Check for updates', 'starlight-files') . '</a>';
         }
-
-        $links[] = '<a href="' . esc_url($updater->get_check_url()) . '">' . esc_html__('Check for updates', 'starlight-files') . '</a>';
     }
     return $links;
 }
 add_filter('plugin_row_meta', 'slf_add_plugin_row_meta', 10, 2);
+
+/**
+ * Add a Settings quick-action link on the Plugins list screen.
+ *
+ * @param string[] $links Existing plugin action links.
+ * @return string[]
+ */
+function slf_add_plugin_action_links($links) {
+    $links         = is_array($links) ? $links : (array) $links;
+    $settings_link = '<a href="' . esc_url(admin_url('admin.php?page=starlight-files-settings')) . '">' . esc_html__('Settings', 'starlight-files') . '</a>';
+    array_unshift($links, $settings_link);
+    return $links;
+}
+add_filter('plugin_action_links_' . plugin_basename(SLF_PLUGIN_FILE), 'slf_add_plugin_action_links');
