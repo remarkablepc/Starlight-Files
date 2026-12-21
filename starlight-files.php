@@ -1231,8 +1231,8 @@ function slf_render_tax_page() {
     $projs = slf_get_projects();
     ?>
     <div class="wrap">
-      <h1>&#127991; Starlight Files &mdash; Categories &amp; Project Tags</h1>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;">
+      <h1 class="wp-heading-inline">&#9733; Starlight &mdash; Files Categories &amp; Tags</h1>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;margin-top:16px;">
         <div style="background:#fff;padding:18px;border:1px solid #ccd0d4;border-radius:6px;">
           <h2 style="margin-top:0;">Categories</h2>
           <div style="margin:10px 0;display:flex;flex-wrap:wrap;gap:6px;">
@@ -1482,7 +1482,7 @@ function slf_render_settings_page() {
         ?>
         <details style="margin-top:10px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;" <?php if ($dbx_has_refresh || !empty($settings['dropbox_app_key']) || !empty($settings['dropbox_token']) || !empty($settings['onedrive_token'])) echo 'open'; ?>>
           <summary style="font-weight:700;cursor:pointer;font-size:13px;">Cloud Folder API Credentials (Optional &mdash; Recommended for Large Dropbox Folders; Required for OneDrive Folders)</summary>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:10px;">
             <div>
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                 <strong>Dropbox Permanent OAuth 2.0</strong>
@@ -1521,7 +1521,7 @@ function slf_render_settings_page() {
 
       <details style="background:#fff;padding:14px 20px;border:1px solid #ccd0d4;border-radius:6px;margin-bottom:14px;">
         <summary style="font-size:1.05rem;font-weight:700;cursor:pointer;">2. Categories &amp; Tags Manager (Pre-fill or Delete)</summary>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:14px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;margin-top:14px;">
           <div>
             <strong>Categories</strong>
             <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
