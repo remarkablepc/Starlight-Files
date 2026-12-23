@@ -2,8 +2,9 @@
 /**
  * Plugin Name: Starlight Files
  * Plugin URI:  https://github.com/remarkablepc/Starlight-Files
- * Description: Lightweight searchable documents & records library ([starlight_files]) with Google Drive, Dropbox, OneDrive & server folder sync, cloud-to-local mirroring, categories & tags, themes, and 1-click ★ highlights.
- * Version:     2.12.0
+ * Update URI:  https://github.com/remarkablepc/Starlight-Files
+ * Description: Lightweight searchable documents & records library ([starlight_files]) with Google Drive, Dropbox, OneDrive & server folder sync, cloud-to-local mirroring, categories & tags, themes, and 1-click Ã¢Ëœâ€¦ highlights.
+ * Version:     2.13.0
  * Author:      RemarkablePC
  * Author URI:  https://remarkablepc.com/
  * License:     GPL-2.0-or-later
@@ -14,7 +15,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('SLF_VERSION', '2.12.0');
+define('SLF_VERSION', '2.13.0');
 define('SLF_PLUGIN_FILE', __FILE__);
 define('SLF_OPTION_KEY', 'starlight_files_items');
 define('SLF_META_KEY', 'starlight_files_sync_meta');
@@ -60,6 +61,7 @@ function slf_get_settings() {
     if (!isset($s['dropbox_refresh_token'])) $s['dropbox_refresh_token'] = '';
     if (!isset($s['onedrive_token']))        $s['onedrive_token'] = '';
     if (!isset($s['folder_infer_cat'])) $s['folder_infer_cat'] = 1;
+    if (!isset($s['show_downloads']))   $s['show_downloads'] = 0;
     if (!isset($s['theme']))            $s['theme'] = 'table';
     if (!isset($s['accent_color']))     $s['accent_color'] = '#15803d';
     if (!isset($s['card_bg']))          $s['card_bg'] = '#ffffff';
@@ -175,6 +177,253 @@ function slf_clear_mirror_meta_entry(&$entry) {
     );
 }
 
+function slf_normalize_mirror_filename($raw_name, $mirror_file = '', $id = '') {
+    $raw_name = (string) $raw_name;
+    if ($raw_name !== '') {
+        return strtolower(sanitize_file_name(basename($raw_name)));
+    }
+    $mirror_file = (string) $mirror_file;
+    if ($mirror_file !== '' && (string) $id !== '') {
+        $base   = basename($mirror_file);
+        $prefix = sanitize_file_name((string) $id) . '_';
+        if (strpos($base, $prefix) === 0) {
+            $base = substr($base, strlen($prefix));
+        }
+        return strtolower(basename($base));
+    }
+    return '';
+}
+
+function slf_is_bot_request($ua = null) {
+    if ($ua === null) {
+        $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
+    }
+    $ua = (string) $ua;
+    if ($ua === '') {
+        return false;
+    }
+    return (bool) preg_match(
+        '/bot|crawl|spider|slurp|facebookexternalhit|whatsapp|preview|headless|curl|wget|python-requests|go-http-client|lighthouse|uptime|monitor|pingdom|gtmetrix|ahrefs|semrush|mj12bot|bytespider|bingpreview|yandex|baidu|duckduckbot|applebot/i',
+        $ua
+    );
+}
+
+function slf_get_download_count($id, $meta = null) {
+    if (!is_array($meta)) {
+        $meta = get_option(SLF_META_KEY, array());
+    }
+    if (!is_array($meta)) {
+        return 0;
+    }
+    return max(0, intval($meta[$id]['downloads'] ?? 0));
+}
+
+function slf_increment_download_count($id) {
+    $id = (string) $id;
+    if ($id === '') return 0;
+    $meta = get_option(SLF_META_KEY, array());
+    if (!is_array($meta)) $meta = array();
+    $next = max(0, intval($meta[$id]['downloads'] ?? 0)) + 1;
+    $meta[$id]['downloads'] = $next;
+    update_option(SLF_META_KEY, $meta);
+    return $next;
+}
+
+function slf_reset_download_count($id) {
+    $id = (string) $id;
+    if ($id === '') return;
+    $meta = get_option(SLF_META_KEY, array());
+    if (!is_array($meta)) return;
+    unset($meta[$id]['downloads']);
+    update_option(SLF_META_KEY, $meta);
+}
+
+function slf_reset_all_download_counts() {
+    $meta = get_option(SLF_META_KEY, array());
+    if (!is_array($meta)) return 0;
+    $reset = 0;
+    foreach ($meta as &$entry) {
+        if (is_array($entry) && intval($entry['downloads'] ?? 0) > 0) {
+            $reset++;
+        }
+        if (is_array($entry)) {
+            unset($entry['downloads']);
+        }
+    }
+    unset($entry);
+    update_option(SLF_META_KEY, $meta);
+    return $reset;
+}
+
+function slf_get_download_url($file) {
+    if (is_array($file) && !empty($file['id']) && !empty($file['file_url'])) {
+        return add_query_arg(array('slf_dl' => $file['id']), home_url('/'));
+    }
+    return is_array($file) ? ($file['file_url'] ?? '') : '';
+}
+
+function slf_resolve_download_redirect($id, $user_agent = null) {
+    $id = (string) $id;
+    if ($id === '') return false;
+    $files = slf_get_files(false);
+    foreach ($files as $f) {
+        if (($f['id'] ?? '') === $id) {
+            $target = $f['file_url'] ?? '';
+            if ($target === '') return false;
+            if (!slf_is_bot_request($user_agent)) {
+                slf_increment_download_count($id);
+            }
+            return $target;
+        }
+    }
+    return false;
+}
+
+add_action('template_redirect', function () {
+    if (!isset($_GET['slf_dl'])) return;
+    $id     = sanitize_text_field(wp_unslash($_GET['slf_dl']));
+    $target = slf_resolve_download_redirect($id);
+    if ($target) {
+        nocache_headers();
+        wp_redirect($target, 302);
+        exit;
+    }
+    status_header(404);
+    nocache_headers();
+    exit;
+});
+
+/**
+ * Delete a single local (manual, uploaded folder, or archived mirrored) file by ID.
+ *
+ * @param string $tid    File ID.
+ * @param array  $manual Reference to manual items option array.
+ * @param array  $meta   Reference to sync metadata option array.
+ * @return bool True if something was removed.
+ */
+function slf_delete_local_file_by_id($tid, &$manual, &$meta) {
+    $tid = (string) $tid;
+    if ($tid === '') return false;
+
+    if (is_array($manual)) {
+        $before = count($manual);
+        $manual = array_values(array_filter($manual, function ($f) use ($tid) {
+            return ($f['id'] ?? '') !== $tid;
+        }));
+        if (count($manual) !== $before) {
+            unset($meta[$tid]);
+            return true;
+        }
+    }
+
+    $dir       = slf_get_sync_dir();
+    $base      = $dir['path'] ?? '';
+    $real_base = $base !== '' ? realpath($base) : false;
+
+    if (strpos($tid, 'sync_') === 0) {
+        if ($real_base && is_dir($real_base)) {
+            $norm_base = rtrim(str_replace('\\', '/', $real_base), '/');
+            $it        = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($real_base, FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $file) {
+                if (!$file->isFile()) continue;
+                $full = str_replace('\\', '/', $file->getPathname());
+                $rel  = ltrim(str_replace($norm_base, '', $full), '/');
+                if (strpos($rel, 'cloud-cache/') === 0) continue;
+                if ('sync_' . md5($rel) === $tid) {
+                    $rp = realpath($file->getPathname());
+                    if ($rp && strpos(str_replace('\\', '/', $rp), $norm_base . '/') === 0) {
+                        @unlink($rp);
+                        $parent    = dirname($rp);
+                        $rp_parent = realpath($parent);
+                        if ($rp_parent && $rp_parent !== $real_base && strpos(str_replace('\\', '/', $rp_parent), $norm_base . '/') === 0) {
+                            $entries = @scandir($rp_parent);
+                            if (is_array($entries) && count(array_diff($entries, array('.', '..'))) === 0) {
+                                @rmdir($rp_parent);
+                            }
+                        }
+                    }
+                    unset($meta[$tid]);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    if (!empty($meta[$tid]['mirror_snapshot']) && !empty($meta[$tid]['mirror_file']) && $real_base) {
+        $cache_real = realpath(trailingslashit($real_base) . 'cloud-cache');
+        if ($cache_real && is_dir($cache_real)) {
+            $norm_cache = rtrim(str_replace('\\', '/', $cache_real), '/');
+            $target     = trailingslashit($cache_real) . basename((string) $meta[$tid]['mirror_file']);
+            $rp         = realpath($target);
+            if ($rp && strpos(str_replace('\\', '/', $rp), $norm_cache . '/') === 0) {
+                @unlink($rp);
+            }
+        }
+        slf_clear_mirror_meta_entry($meta[$tid]);
+        unset($meta[$tid]);
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * Permanently clear all manual items and locally uploaded files (leaving cloud-cache untouched).
+ *
+ * @return int Count of removed items/files.
+ */
+function slf_clear_all_local_files() {
+    $removed = 0;
+
+    $manual = get_option(SLF_OPTION_KEY, array());
+    if (is_array($manual)) {
+        $removed += count($manual);
+    }
+    update_option(SLF_OPTION_KEY, array());
+
+    $meta = get_option(SLF_META_KEY, array());
+    if (!is_array($meta)) $meta = array();
+
+    $dir       = slf_get_sync_dir();
+    $base      = $dir['path'] ?? '';
+    $real_base = $base !== '' ? realpath($base) : false;
+
+    if ($real_base && is_dir($real_base)) {
+        $norm_base  = rtrim(str_replace('\\', '/', $real_base), '/');
+        $cache_path = $norm_base . '/cloud-cache';
+        $it         = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($real_base, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($it as $entry) {
+            $ep = str_replace('\\', '/', $entry->getPathname());
+            if ($ep === $cache_path || strpos($ep, $cache_path . '/') === 0) {
+                continue;
+            }
+            if ($entry->isFile() || $entry->isLink()) {
+                if (@unlink($entry->getPathname())) {
+                    $removed++;
+                }
+            } elseif ($entry->isDir()) {
+                $rp_dir = realpath($entry->getPathname());
+                if ($rp_dir && $rp_dir !== $real_base && strpos(str_replace('\\', '/', $rp_dir), $norm_base . '/') === 0) {
+                    @rmdir($rp_dir);
+                }
+            }
+        }
+    }
+
+    foreach (array_keys($meta) as $mid) {
+        if (strpos((string) $mid, 'sync_') === 0) {
+            unset($meta[$mid]);
+        }
+    }
+    update_option(SLF_META_KEY, $meta);
+
+    return $removed;
+}
+
 function slf_mirror_remote_file($id, $url, $filename, $extra = array()) {
     if (empty($url) || strpos($url, '#') === 0) return false;
     $resp = null;
@@ -266,19 +515,25 @@ function slf_run_mirror_sync() {
         $mode = slf_resolve_feed_sync_mode($feed, $s);
         if ($mode === 'direct') continue;
 
-        $feed_slug = (string) ($feed['slug'] ?? '');
-        $items     = slf_fetch_cloud_feed($feed, $s);
-        $fetch_ok  = !empty($GLOBALS['slf_last_feed_ok']);
-        $live_ids  = array();
+        $feed_slug    = (string) ($feed['slug'] ?? '');
+        $items        = slf_fetch_cloud_feed($feed, $s);
+        $fetch_ok     = !empty($GLOBALS['slf_last_feed_ok']);
+        $live_ids     = array();
+        $live_by_name = array();
 
         foreach ($items as $it) {
             $live_ids[ $it['id'] ] = true;
+            $norm_name = slf_normalize_mirror_filename($it['raw_name'] ?? '');
+            if ($norm_name !== '') {
+                $live_by_name[ $norm_name ] = $it['id'];
+            }
             $extra = array(
                 'feed_slug' => $feed_slug,
                 'snapshot'  => array(
                     'id'       => $it['id'],
                     'date'     => $it['date'] ?? '',
                     'title'    => $it['title'] ?? '',
+                    'raw_name' => $it['raw_name'] ?? '',
                     'category' => $it['category'] ?? 'Uncategorized',
                     'project'  => $it['project'] ?? 'Untagged',
                     'file_ext' => $it['file_ext'] ?? 'PDF',
@@ -299,6 +554,50 @@ function slf_run_mirror_sync() {
             }
             if (slf_mirror_remote_file($it['id'], $it['file_url'], $it['raw_name'] ?? ($it['title'] . '.pdf'), $extra)) {
                 $count++;
+            }
+        }
+
+        // Supersede orphaned cached entries when a cloud file is deleted & re-uploaded with the same filename.
+        if ($fetch_ok && $feed_slug !== '') {
+            $meta       = get_option(SLF_META_KEY, array());
+            $meta_dirty = false;
+            if (is_array($meta)) {
+                foreach (array_keys($meta) as $mid) {
+                    if (isset($live_ids[ $mid ])) continue;
+                    if (!is_array($meta[ $mid ])) continue;
+                    if (($meta[ $mid ]['mirror_feed'] ?? '') !== $feed_slug) continue;
+                    $old_norm = slf_normalize_mirror_filename(
+                        $meta[ $mid ]['mirror_snapshot']['raw_name'] ?? '',
+                        $meta[ $mid ]['mirror_file'] ?? '',
+                        $mid
+                    );
+                    if ($old_norm === '' || !isset($live_by_name[ $old_norm ])) continue;
+                    $new_id = $live_by_name[ $old_norm ];
+                    if ($new_id === $mid) continue;
+                    if (!isset($meta[ $new_id ]) || !is_array($meta[ $new_id ])) {
+                        $meta[ $new_id ] = array();
+                    }
+                    foreach (array('pinned', 'hidden', 'category', 'project', 'title', 'date') as $field) {
+                        if (!isset($meta[ $new_id ][ $field ]) && isset($meta[ $mid ][ $field ])) {
+                            $meta[ $new_id ][ $field ] = $meta[ $mid ][ $field ];
+                        }
+                    }
+                    $old_dl = intval($meta[ $mid ]['downloads'] ?? 0);
+                    if ($old_dl > 0) {
+                        $meta[ $new_id ]['downloads'] = intval($meta[ $new_id ]['downloads'] ?? 0) + $old_dl;
+                    }
+                    if (!empty($meta[ $mid ]['mirror_file'])) {
+                        $orphan_path = trailingslashit($cache_dir) . basename($meta[ $mid ]['mirror_file']);
+                        if (file_exists($orphan_path)) {
+                            @unlink($orphan_path);
+                        }
+                    }
+                    unset($meta[ $mid ]);
+                    $meta_dirty = true;
+                }
+                if ($meta_dirty) {
+                    update_option(SLF_META_KEY, $meta);
+                }
             }
         }
 
@@ -523,39 +822,91 @@ function slf_fetch_gdrive_public($feed) {
         return $cached;
     }
 
-    $resp = wp_remote_get('https://drive.google.com/embeddedfolderview?id=' . rawurlencode($folder_id) . '#list', array('timeout' => 10));
-    if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) return array();
-    $GLOBALS['slf_last_feed_ok'] = true;
+    $s           = slf_get_settings();
+    $infer_cat   = !empty($s['folder_infer_cat']);
+    $meta        = get_option(SLF_META_KEY, array());
+    $out         = array();
+    $visited     = array($folder_id => true);
+    $seen_files  = array();
+    $max_depth   = 3;
+    $max_folders = 25;
+    $queue       = array(
+        array('id' => $folder_id, 'folder_name' => '', 'depth' => 0),
+    );
 
-    $html = wp_remote_retrieve_body($resp);
-    $meta = get_option(SLF_META_KEY, array());
-    $out  = array();
+    while (!empty($queue)) {
+        $current         = array_shift($queue);
+        $cur_id          = $current['id'];
+        $cur_folder_name = $current['folder_name'];
+        $cur_depth       = $current['depth'];
 
-    if (preg_match_all('/<a[^>]+href="(https:\/\/drive\.google\.com\/file\/d\/([^"\/]+)\/[^"]*)"[^>]*>.*?<div class="flip-entry-title">([^<]+)<\/div>/s', $html, $matches, PREG_SET_ORDER)) {
-        foreach ($matches as $row) {
-            $url    = html_entity_decode($row[1], ENT_QUOTES);
-            $gid    = $row[2];
-            $raw    = trim(html_entity_decode($row[3], ENT_QUOTES));
-            $parsed = slf_parse_filename($raw);
-            $id     = 'gd_' . md5($gid);
-            $mm     = $meta[$id] ?? array();
-            $out[]  = array(
-                'id'        => $id,
-                'gdrive_id' => $gid,
-                'raw_name'  => $raw,
-                'source'    => 'gdrive',
-                'feed'      => $feed['slug'] ?? 'google-drive',
-                'date'      => $mm['date'] ?? $parsed['date'],
-                'title'     => $mm['title'] ?? $parsed['title'],
-                'category'  => $mm['category'] ?? ($feed['category'] ?: 'Uncategorized'),
-                'project'   => $mm['project'] ?? ($feed['project'] ?: $parsed['project']),
-                'file_url'  => $url,
-                'file_ext'  => $parsed['ext'],
-                'pinned'    => !empty($mm['pinned']) ? 1 : 0,
-                'hidden'    => !empty($mm['hidden']) ? 1 : 0,
-            );
+        $resp = wp_remote_get('https://drive.google.com/embeddedfolderview?id=' . rawurlencode($cur_id) . '#list', array('timeout' => 10));
+        if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) {
+            if ($cur_depth === 0) {
+                return array();
+            }
+            continue;
+        }
+        if ($cur_depth === 0) {
+            $GLOBALS['slf_last_feed_ok'] = true;
+        }
+
+        $html = wp_remote_retrieve_body($resp);
+
+        if (preg_match_all('/<a[^>]+href="(https:\/\/drive\.google\.com\/file\/d\/([^"\/]+)\/[^"]*)"[^>]*>.*?<div class="flip-entry-title">([^<]+)<\/div>/s', $html, $matches, PREG_SET_ORDER)) {
+            $inferred_cat = ($infer_cat && $cur_folder_name !== '') ? sanitize_text_field($cur_folder_name) : '';
+            $default_cat  = ($inferred_cat !== '') ? $inferred_cat : (!empty($feed['category']) ? $feed['category'] : 'Uncategorized');
+
+            foreach ($matches as $row) {
+                $gid = $row[2];
+                if (isset($seen_files[$gid])) {
+                    continue;
+                }
+                $seen_files[$gid] = true;
+
+                $url    = html_entity_decode($row[1], ENT_QUOTES);
+                $raw    = trim(html_entity_decode($row[3], ENT_QUOTES));
+                $parsed = slf_parse_filename($raw);
+                $id     = 'gd_' . md5($gid);
+                $mm     = $meta[$id] ?? array();
+                $out[]  = array(
+                    'id'        => $id,
+                    'gdrive_id' => $gid,
+                    'raw_name'  => $raw,
+                    'source'    => 'gdrive',
+                    'feed'      => $feed['slug'] ?? 'google-drive',
+                    'date'      => $mm['date'] ?? $parsed['date'],
+                    'title'     => $mm['title'] ?? $parsed['title'],
+                    'category'  => $mm['category'] ?? $default_cat,
+                    'project'   => $mm['project'] ?? (!empty($feed['project']) ? $feed['project'] : $parsed['project']),
+                    'file_url'  => $url,
+                    'file_ext'  => $parsed['ext'],
+                    'pinned'    => !empty($mm['pinned']) ? 1 : 0,
+                    'hidden'    => !empty($mm['hidden']) ? 1 : 0,
+                );
+            }
+        }
+
+        if ($cur_depth < $max_depth && preg_match_all('/<a[^>]+href="https:\/\/drive\.google\.com\/drive\/folders\/([a-zA-Z0-9_-]{10,})[^"]*"[^>]*>.*?<div class="flip-entry-title">([^<]+)<\/div>/s', $html, $sub_matches, PREG_SET_ORDER)) {
+            foreach ($sub_matches as $sub) {
+                if (count($visited) >= $max_folders) {
+                    break;
+                }
+                $sub_id = $sub[1];
+                if (isset($visited[$sub_id])) {
+                    continue;
+                }
+                $visited[$sub_id] = true;
+                $sub_name         = trim(html_entity_decode($sub[2], ENT_QUOTES));
+                $queue[]          = array(
+                    'id'          => $sub_id,
+                    'folder_name' => $sub_name,
+                    'depth'       => $cur_depth + 1,
+                );
+            }
         }
     }
+
     set_transient($cache_key, $out, 15 * MINUTE_IN_SECONDS);
     return $out;
 }
@@ -933,6 +1284,7 @@ function slf_get_files($include_hidden = false) {
     foreach ($all as &$item) {
         $iid = $item['id'];
         $present_ids[ $iid ] = true;
+        $item['downloads'] = intval($meta[ $iid ]['downloads'] ?? 0);
         $src = $item['source'] ?? 'manual';
         $eff_mode = ($src === 'manual')
             ? ($s['sync_mode'] ?? 'direct')
@@ -965,9 +1317,10 @@ function slf_get_files($include_hidden = false) {
             'project'  => $m['project'] ?? ($snap['project'] ?? 'Untagged'),
             'file_url' => $m['mirror_url'],
             'file_ext' => $snap['file_ext'] ?? 'PDF',
-            'pinned'   => !empty($m['pinned']) ? 1 : 0,
-            'hidden'   => !empty($m['hidden']) ? 1 : 0,
-            'archived' => 1,
+            'pinned'    => !empty($m['pinned']) ? 1 : 0,
+            'hidden'    => !empty($m['hidden']) ? 1 : 0,
+            'downloads' => intval($m['downloads'] ?? 0),
+            'archived'  => 1,
         );
         if (slf_matches_exclude($arch['title'], $arch['badge'], $rules)) {
             $arch['hidden'] = 1;
@@ -1104,7 +1457,7 @@ add_shortcode('starlight_files', function ($atts) {
             <h4><?php if (!empty($f['pinned'])) : ?><span style="color:#d97706;">&#9733; </span><?php endif; ?><?php echo esc_html($f['title']); ?></h4>
             <div class="slf-card-foot">
               <span class="hf-doc-badge"><?php echo esc_html($f['category']); ?></span>
-              <a class="hf-doc-dl" href="<?php echo esc_url($f['file_url']); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a>
+              <a class="hf-doc-dl" href="<?php echo esc_url(slf_get_download_url($f)); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a><?php if (!empty($s['show_downloads'])) : ?><span class="slf-dl-count" style="font-size:0.78rem;color:#64748b;margin-left:6px;" title="Downloads">&#8595; <?php echo intval($f['downloads'] ?? 0); ?></span><?php endif; ?>
             </div>
           </div>
           <?php endforeach; ?>
@@ -1118,7 +1471,7 @@ add_shortcode('starlight_files', function ($atts) {
               <strong><?php if (!empty($f['pinned'])) : ?><span style="color:#d97706;">&#9733; </span><?php endif; ?><?php echo esc_html($f['title']); ?></strong>
               <span class="hf-doc-badge"><?php echo esc_html($f['category']); ?></span>
             </div>
-            <a class="hf-doc-dl" href="<?php echo esc_url($f['file_url']); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a>
+            <span><a class="hf-doc-dl" href="<?php echo esc_url(slf_get_download_url($f)); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a><?php if (!empty($s['show_downloads'])) : ?><span class="slf-dl-count" style="font-size:0.78rem;color:#64748b;margin-left:6px;" title="Downloads">&#8595; <?php echo intval($f['downloads'] ?? 0); ?></span><?php endif; ?></span>
           </li>
           <?php endforeach; ?>
         </ul>
@@ -1132,7 +1485,7 @@ add_shortcode('starlight_files', function ($atts) {
               <td><?php if (!empty($f['pinned'])) : ?><span title="Starred Document" style="color:#d97706;font-weight:700;">&#9733; </span><?php endif; ?><?php echo esc_html($f['title']); ?></td>
               <td><span class="hf-doc-badge"><?php echo esc_html($f['category']); ?></span></td>
               <td><?php echo esc_html($f['project']); ?></td>
-              <td><a class="hf-doc-dl" href="<?php echo esc_url($f['file_url']); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a></td>
+              <td><a class="hf-doc-dl" href="<?php echo esc_url(slf_get_download_url($f)); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a><?php if (!empty($s['show_downloads'])) : ?><span class="slf-dl-count" style="font-size:0.78rem;color:#64748b;margin-left:6px;" title="Downloads">&#8595; <?php echo intval($f['downloads'] ?? 0); ?></span><?php endif; ?></td>
             </tr>
             <?php endforeach; ?>
           </tbody>
@@ -1410,6 +1763,7 @@ function slf_render_settings_page() {
         $new_sync_mode                = sanitize_key($_POST['sync_mode'] ?? 'direct');
         $settings['sync_mode']        = in_array($new_sync_mode, array('direct', 'incremental', 'mirror'), true) ? $new_sync_mode : 'direct';
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
+        $settings['show_downloads']   = !empty($_POST['show_downloads']) ? 1 : 0;
         $settings['theme']            = sanitize_key($_POST['theme'] ?? 'table');
         $settings['accent_color']     = sanitize_hex_color($_POST['accent_color'] ?? '#15803d') ?: '#15803d';
         $settings['card_bg']          = sanitize_hex_color($_POST['card_bg'] ?? '#ffffff') ?: '#ffffff';
@@ -1558,6 +1912,7 @@ function slf_render_settings_page() {
         <form id="slf-settings-main-form" method="post" style="margin-top:14px;">
           <?php wp_nonce_field('slf_settings_form'); ?>
           <p><label><input type="checkbox" name="folder_infer_cat" value="1" <?php checked(!empty($settings['folder_infer_cat'])); ?>> Auto-infer Category from subfolder name</label></p>
+          <p><label><input type="checkbox" name="show_downloads" value="1" <?php checked(!empty($settings['show_downloads'])); ?>> Show download counts on frontend</label></p>
           <p>
             <label><strong>Cloud Sync Mode:</strong></label> &nbsp;
             <select name="sync_mode">
@@ -1649,9 +2004,14 @@ function slf_render_admin_page() {
         } elseif ($act === 'hide') {
             $meta[$tid]['hidden'] = empty($meta[$tid]['hidden']) ? 1 : 0;
             update_option(SLF_META_KEY, $meta);
+        } elseif ($act === 'reset_dl') {
+            slf_reset_download_count($tid);
+            $meta = get_option(SLF_META_KEY, array());
+            if (!is_array($meta)) $meta = array();
         } elseif ($act === 'delete') {
-            $manual = array_values(array_filter($manual, function ($f) use ($tid) { return $f['id'] !== $tid; }));
+            slf_delete_local_file_by_id($tid, $manual, $meta);
             update_option(SLF_OPTION_KEY, $manual);
+            update_option(SLF_META_KEY, $meta);
         }
         echo '<div class="notice notice-success is-dismissible"><p>Document list updated.</p></div>';
     }
@@ -1661,6 +2021,20 @@ function slf_render_admin_page() {
         slf_clear_feed_transients($s['feeds']);
         $mirrored = slf_has_any_local_sync($s) ? slf_run_mirror_sync() : 0;
         echo '<div class="notice notice-success is-dismissible"><p>Cloud feeds synced.' . ($mirrored ? ' Synced ' . intval($mirrored) . ' file(s) locally.' : '') . '</p></div>';
+    }
+
+    if (isset($_GET['slf_reset_all_dl'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_reset_all_dl')) {
+        $reset_n = slf_reset_all_download_counts();
+        $meta    = get_option(SLF_META_KEY, array());
+        if (!is_array($meta)) $meta = array();
+        echo '<div class="notice notice-success is-dismissible"><p>Reset download counts for ' . intval($reset_n) . ' file(s).</p></div>';
+    }
+
+    if (isset($_GET['slf_clear_local'], $_GET['_wpnonce']) && wp_verify_nonce($_GET['_wpnonce'], 'slf_clear_local')) {
+        $cleared = slf_clear_all_local_files();
+        $manual  = get_option(SLF_OPTION_KEY, array());
+        $meta    = get_option(SLF_META_KEY, array());
+        echo '<div class="notice notice-success is-dismissible"><p>Cleared ' . intval($cleared) . ' local file(s).</p></div>';
     }
 
     // Standard Bulk Actions
@@ -1689,8 +2063,10 @@ function slf_render_admin_page() {
             } elseif ($act === 'set_proj' && $set_proj !== '') {
                 if ($is_sync) $meta[$tid]['project'] = $set_proj;
                 else { foreach ($manual as &$f) { if ($f['id'] === $tid) $f['project'] = $set_proj; } unset($f); }
-            } elseif ($act === 'delete' && !$is_sync) {
-                $manual = array_values(array_filter($manual, function ($f) use ($tid) { return $f['id'] !== $tid; }));
+            } elseif ($act === 'reset_dl') {
+                unset($meta[$tid]['downloads']);
+            } elseif ($act === 'delete') {
+                slf_delete_local_file_by_id($tid, $manual, $meta);
             }
         }
         update_option(SLF_META_KEY, $meta);
@@ -1792,13 +2168,17 @@ function slf_render_admin_page() {
             if ($af['id'] === $eid) { $edit_item = $af; break; }
         }
     }
-    $sync_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_sync_now=1'), 'slf_sync_now');
+    $sync_url         = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_sync_now=1'), 'slf_sync_now');
+    $reset_all_dl_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_reset_all_dl=1'), 'slf_reset_all_dl');
+    $clear_local_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_clear_local=1'), 'slf_clear_local');
     ?>
     <div class="wrap">
       <h1 class="wp-heading-inline">&#9733; Starlight &mdash; Files</h1>
       <button type="button" class="page-title-action" onclick="document.getElementById('slf-add-modal').style.display='flex';">+ Add File</button>
       <button type="button" class="page-title-action" onclick="document.getElementById('slf-bulk-modal').style.display='flex';">Bulk Upload</button>
       <a href="<?php echo esc_url($sync_url); ?>" class="page-title-action">Sync Cloud Feeds</a>
+      <a href="<?php echo esc_url($reset_all_dl_url); ?>" class="page-title-action" onclick="return confirm('Reset ALL download counts back to 0? Your files, stars, and categories will not be affected.');">Reset All Counts</a>
+      <a href="<?php echo esc_url($clear_local_url); ?>" class="page-title-action" style="color:#b91c1c;border-color:#fca5a5;" onclick="return confirm('Permanently delete all local uploaded and manual files? Cloud-synced feeds will not be affected.');">Clear Local Files</a>
       <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files-settings')); ?>" class="page-title-action">Settings &amp; Feeds</a>
       <hr class="wp-header-end">
 
@@ -1872,6 +2252,7 @@ function slf_render_admin_page() {
               <option value="clear_proj">Clear Tag (Untagged)</option>
               <option value="set_cat">Set Category &rarr;</option>
               <option value="set_proj">Set Tag &rarr;</option>
+              <option value="reset_dl">Reset Download Count</option>
               <option value="delete">Delete (Local)</option>
             </select>
             <select name="slf_bulk_cat" id="slfBulkCat" style="display:none;"><?php foreach ($cats as $c) : ?><option value="<?php echo esc_attr($c); ?>"><?php echo esc_html($c); ?></option><?php endforeach; ?></select>
@@ -1909,6 +2290,7 @@ function slf_render_admin_page() {
               <th>File Title</th>
               <th>Categories / Tags</th>
               <th>Date</th>
+              <th style="width:90px;text-align:right;">Downloads</th>
               <th style="width:70px;">File</th>
             </tr>
           </thead>
@@ -1920,28 +2302,30 @@ function slf_render_admin_page() {
               return empty($f['hidden']);
           }));
           if (empty($filtered_admin)) : ?>
-            <tr><td colspan="8">No files found. Add a cloud feed in <strong>Settings &amp; Feeds</strong> or click <strong>+ Add File</strong>.</td></tr>
+            <tr><td colspan="9">No files found. Add a cloud feed in <strong>Settings &amp; Feeds</strong> or click <strong>+ Add File</strong>.</td></tr>
           <?php else : foreach ($filtered_admin as $f) :
-              $pin_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=pin&slf_id=' . urlencode($f['id'])), 'slf_row_action');
-              $hide_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=hide&slf_id=' . urlencode($f['id'])), 'slf_row_action');
-              $del_url  = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=delete&slf_id=' . urlencode($f['id'])), 'slf_row_action');
-              $edit_url = admin_url('admin.php?page=starlight-files&edit=' . urlencode($f['id']));
-              $pinned   = !empty($f['pinned']);
-              $hidden   = !empty($f['hidden']);
-              $badge    = $f['badge'] ?? 'L';
-              $b_color  = ($badge === 'G') ? '#1d4ed8' : (($badge === 'D') ? '#0284c7' : (($badge === 'O') ? '#0369a1' : '#15803d'));
+              $pin_url      = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=pin&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $hide_url     = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=hide&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $reset_dl_url = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=reset_dl&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $del_url      = wp_nonce_url(admin_url('admin.php?page=starlight-files&slf_action=delete&slf_id=' . urlencode($f['id'])), 'slf_row_action');
+              $edit_url     = admin_url('admin.php?page=starlight-files&edit=' . urlencode($f['id']));
+              $pinned       = !empty($f['pinned']);
+              $hidden       = !empty($f['hidden']);
+              $badge        = $f['badge'] ?? 'L';
+              $b_color      = ($badge === 'G') ? '#1d4ed8' : (($badge === 'D') ? '#0284c7' : (($badge === 'O') ? '#0369a1' : '#15803d'));
           ?>
             <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.5;' : ''; ?>">
               <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
-              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="★ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
+              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="Ã¢Ëœâ€¦ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
               <td style="text-align:center;"><a href="<?php echo esc_url($hide_url); ?>" style="text-decoration:none;color:<?php echo $hidden ? '#b91c1c' : '#64748b'; ?>;" title="<?php echo $hidden ? 'Hidden (Click to show)' : 'Visible (Click to hide)'; ?>"><span class="dashicons <?php echo $hidden ? 'dashicons-hidden' : 'dashicons-visibility'; ?>"></span></a></td>
               <td><span title="<?php echo esc_attr($f['feed'] ?: $f['source']); ?>" style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:#fff;background:<?php echo esc_attr($b_color); ?>;"><?php echo esc_html($badge); ?></span></td>
               <td>
                 <strong><?php echo esc_html($f['title']); ?></strong>
                 <div class="row-actions">
                   <span class="edit"><a href="<?php echo esc_url($edit_url); ?>">Edit</a></span>
-                  <?php if (($f['source'] ?? 'manual') === 'manual') : ?>
-                    | <span class="delete"><a href="<?php echo esc_url($del_url); ?>" onclick="return confirm('Delete this document?');">Delete</a></span>
+                  | <span class="slf-reset-dl"><a href="<?php echo esc_url($reset_dl_url); ?>" onclick="return confirm('Reset download count for this file to 0?');">Reset Count</a></span>
+                  <?php if (in_array($f['source'] ?? 'manual', array('manual', 'folder'), true) || !empty($f['archived'])) : ?>
+                    | <span class="delete"><a href="<?php echo esc_url($del_url); ?>" onclick="return confirm('Delete this file permanently?');">Delete</a></span>
                   <?php endif; ?>
                 </div>
               </td>
@@ -1952,6 +2336,7 @@ function slf_render_admin_page() {
                 <?php endif; ?>
               </td>
               <td><?php echo esc_html($f['date']); ?></td>
+              <td style="text-align:right;font-variant-numeric:tabular-nums;"><?php echo intval($f['downloads'] ?? 0); ?></td>
               <td><a href="<?php echo esc_url($f['file_url']); ?>" target="_blank" class="button button-small"><?php echo esc_html($f['file_ext'] ?: 'PDF'); ?></a></td>
             </tr>
           <?php endforeach; endif; ?>
