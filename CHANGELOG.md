@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.13.2 - 2026-12-23
+- Fix updater trailing-slash self-move and add pre-install folder rename
+
 ## v2.13.1 - 2026-12-23
 - Hide "Untagged" on frontend Table and Card Grid views (leave tag blank)
 - Replace confusing Global Sync Mode dropdown with direct per-feed Feed Sync Mode dropdowns in Settings Section 1

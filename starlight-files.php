@@ -4,7 +4,7 @@
  * Plugin URI:  https://github.com/remarkablepc/Starlight-Files
  * Update URI:  https://github.com/remarkablepc/Starlight-Files
  * Description: Lightweight searchable documents & records library ([starlight_files]) with Google Drive, Dropbox, OneDrive & server folder sync, cloud-to-local mirroring, categories & tags, themes, and 1-click starred highlights.
- * Version:     2.13.1
+ * Version:     2.13.2
  * Author:      RemarkablePC
  * Author URI:  https://remarkablepc.com/
  * License:     GPL-2.0-or-later
@@ -15,7 +15,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('SLF_VERSION', '2.13.1');
+define('SLF_VERSION', '2.13.2');
 define('SLF_PLUGIN_FILE', __FILE__);
 define('SLF_OPTION_KEY', 'starlight_files_items');
 define('SLF_META_KEY', 'starlight_files_sync_meta');

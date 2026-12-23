@@ -3,12 +3,12 @@ Contributors: remarkablepc
 Tags: documents, files, google-drive, dropbox, onedrive, library, lightweight
 Requires at least: 6.0
 Tested up to: 6.8
-Stable tag: 2.13.1
+Stable tag: 2.13.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Lightweight, zero-CPT searchable public documents & records library with Local Folder sync, Google Drive/Dropbox/OneDrive feeds, ★ Starred highlights, and responsive layouts.
+Lightweight, zero-CPT searchable public documents & records library with Local Folder sync, Google Drive/Dropbox/OneDrive feeds, â˜… Starred highlights, and responsive layouts.
 
 == Description ==
 
@@ -22,24 +22,24 @@ Key features:
 * **Optional Pull-to-Server Mirroring:** Mirror remote cloud files locally for fast, reliable downloads.
 * **Categories, Tags & Smart Filename Parsing:** Auto-detect ISO (`YYYY-MM-DD`) and compact (`YYYYMMDD`) dates, categories, and project tags from filenames.
 * **Exclusion Rules:** Hide draft or internal files using wildcard and source-prefix rules (for example, `G:Draft*`).
-* **★ Starred Highlights & Responsive Views:** Pin important documents to the top and render them in `table`, `cards`, or `minimal` layouts with instant client-side search and category filtering.
+* **â˜… Starred Highlights & Responsive Views:** Pin important documents to the top and render them in `table`, `cards`, or `minimal` layouts with instant client-side search and category filtering.
 
 == Installation ==
 
 1. Download `starlight-files.zip` from the latest GitHub Release.
-2. In WordPress, go to **Plugins → Add New → Upload Plugin**, upload `starlight-files.zip`, and activate **Starlight Files**.
-3. Open **Starlight Files → Settings & Feeds** to configure categories, tags, exclusion rules, and cloud feeds.
+2. In WordPress, go to **Plugins â†’ Add New â†’ Upload Plugin**, upload `starlight-files.zip`, and activate **Starlight Files**.
+3. Open **Starlight Files â†’ Settings & Feeds** to configure categories, tags, exclusion rules, and cloud feeds.
 4. Place `[starlight_files]` on any page or post to display your document library.
 
 == Shortcode Usage ==
 
 Add `[starlight_files]` to any page or post. Optional attributes:
 
-* `category` — Filter by category name (e.g. `category="Agendas & Minutes"`).
-* `tag` — Filter by project/tag name or slug (e.g. `tag="project-river"`).
-* `feed` — Filter by source feed slug.
-* `theme` — Override display layout: `table`, `cards`, or `minimal`.
-* `starred="true"` (or `featured="true"`) — Show only ★ pinned/highlighted files.
+* `category` â€” Filter by category name (e.g. `category="Agendas & Minutes"`).
+* `tag` â€” Filter by project/tag name or slug (e.g. `tag="project-river"`).
+* `feed` â€” Filter by source feed slug.
+* `theme` â€” Override display layout: `table`, `cards`, or `minimal`.
+* `starred="true"` (or `featured="true"`) â€” Show only â˜… pinned/highlighted files.
 
 Example:
 
