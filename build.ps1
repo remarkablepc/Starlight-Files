@@ -50,7 +50,23 @@ if (Test-Path $includesSrc) {
 }
 $zipPath = Join-Path $distDir "starlight-files.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-Compress-Archive -Path $stageDir -DestinationPath $zipPath -Force
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zipStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::Create)
+$zip = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+try {
+    $stageFull = (Get-Item $stageDir).FullName.TrimEnd('\', '/')
+    foreach ($file in (Get-ChildItem -Path $stageFull -Recurse -File -Force)) {
+        $rel = $file.FullName.Substring($stageFull.Length + 1) -replace '\\', '/'
+        $entry = $zip.CreateEntry("starlight-files/$rel", [System.IO.Compression.CompressionLevel]::Optimal)
+        $inStream = [System.IO.File]::OpenRead($file.FullName)
+        $outStream = $entry.Open()
+        try { $inStream.CopyTo($outStream) } finally { $outStream.Close(); $inStream.Close() }
+    }
+} finally {
+    $zip.Dispose()
+    $zipStream.Close()
+}
 Write-Output "BUILT $zipPath (v$newVer)"
 
 if (-not $DryRun -and -not $NoCommit -and -not $NoBump) {

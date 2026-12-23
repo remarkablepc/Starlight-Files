@@ -262,6 +262,113 @@ function slf_get_download_url($file) {
     return is_array($file) ? ($file['file_url'] ?? '') : '';
 }
 
+function slf_detect_cloud_provider($url) {
+    $u = (string) $url;
+    if ($u === '') return '';
+    if (stripos($u, 'drive.google.com') !== false || stripos($u, 'docs.google.com') !== false) return 'Google Drive';
+    if (stripos($u, 'dropbox.com') !== false) return 'Dropbox';
+    if (stripos($u, '1drv.ms') !== false || stripos($u, 'onedrive.live.com') !== false || stripos($u, 'sharepoint.com') !== false) return 'OneDrive';
+    return '';
+}
+
+function slf_record_cloud_burst_hit($file, $now = null) {
+    if (!is_array($file) || empty($file['id']) || empty($file['file_url'])) return;
+    $provider = slf_detect_cloud_provider($file['file_url']);
+    if ($provider === '') return;
+
+    $now    = ($now === null) ? time() : (int) $now;
+    $cutoff = $now - 86400;
+    $data   = get_transient('slf_cloud_burst_24h');
+    if (!is_array($data)) $data = array();
+
+    $id   = (string) $file['id'];
+    $hits = array();
+    if (!empty($data[$id]['hits']) && is_array($data[$id]['hits'])) {
+        foreach ($data[$id]['hits'] as $ts) {
+            if ((int) $ts >= $cutoff) $hits[] = (int) $ts;
+        }
+    }
+    $hits[] = $now;
+    if (count($hits) > 500) {
+        $hits = array_slice($hits, -500);
+    }
+
+    $data[$id] = array(
+        'title'    => (string) ($file['title'] ?? $id),
+        'provider' => $provider,
+        'feed'     => (string) ($file['feed'] ?? ''),
+        'hits'     => $hits,
+    );
+
+    set_transient('slf_cloud_burst_24h', $data, 86400);
+}
+
+function slf_get_cloud_burst_alerts($now = null) {
+    $data = get_transient('slf_cloud_burst_24h');
+    if (!is_array($data) || empty($data)) return array();
+
+    $now       = ($now === null) ? time() : (int) $now;
+    $cutoff    = $now - 86400;
+    $threshold = max(1, (int) apply_filters('slf_cloud_burst_threshold', 50));
+
+    $active_cloud = array();
+    foreach (slf_get_files(false) as $f) {
+        if (!empty($f['id']) && slf_detect_cloud_provider($f['file_url'] ?? '') !== '') {
+            $active_cloud[(string) $f['id']] = $f;
+        }
+    }
+
+    $alerts  = array();
+    $changed = false;
+    foreach ($data as $id => $entry) {
+        $hits = array();
+        if (!empty($entry['hits']) && is_array($entry['hits'])) {
+            foreach ($entry['hits'] as $ts) {
+                if ((int) $ts >= $cutoff) $hits[] = (int) $ts;
+            }
+        }
+        if (count($hits) !== count($entry['hits'] ?? array())) {
+            $changed = true;
+        }
+        if (empty($hits) || !isset($active_cloud[(string) $id])) {
+            unset($data[$id]);
+            $changed = true;
+            continue;
+        }
+        $data[$id]['hits'] = $hits;
+        if (count($hits) >= $threshold) {
+            $alerts[] = array(
+                'id'       => (string) $id,
+                'title'    => (string) ($active_cloud[(string) $id]['title'] ?? $entry['title'] ?? $id),
+                'provider' => (string) ($entry['provider'] ?? 'Cloud'),
+                'feed'     => (string) ($active_cloud[(string) $id]['feed'] ?? $entry['feed'] ?? ''),
+                'count'    => count($hits),
+            );
+        }
+    }
+    if ($changed) {
+        if (empty($data)) delete_transient('slf_cloud_burst_24h');
+        else set_transient('slf_cloud_burst_24h', $data, 86400);
+    }
+
+    usort($alerts, function ($a, $b) { return $b['count'] <=> $a['count']; });
+    return $alerts;
+}
+
+function slf_render_cloud_burst_notice() {
+    if (!current_user_can('manage_options')) return;
+    $alerts = slf_get_cloud_burst_alerts();
+    if (empty($alerts)) return;
+    $settings_url = admin_url('admin.php?page=starlight-files-settings');
+    echo '<div class="notice notice-warning"><p><strong>Cloud Throttle Risk Alert (Last 24 Hours):</strong> One or more direct-link cloud files are seeing a burst of downloads and may hit provider rate limits or temporary cooldowns.</p><ul style="margin:4px 0 8px 18px;list-style:disc;">';
+    foreach ($alerts as $a) {
+        echo '<li><strong>' . esc_html($a['title']) . '</strong> &mdash; ' . intval($a['count']) . ' downloads via <em>' . esc_html($a['provider']) . '</em>';
+        if ($a['feed'] !== '') echo ' (feed: <code>' . esc_html($a['feed']) . '</code>)';
+        echo '</li>';
+    }
+    echo '</ul><p>Consider switching the affected feed to <strong>Incremental</strong> or <strong>True Mirror</strong> in <a href="' . esc_url($settings_url) . '">Settings &amp; Feeds</a> so your WordPress host serves cached copies directly.</p></div>';
+}
+
 function slf_resolve_download_redirect($id, $user_agent = null) {
     $id = (string) $id;
     if ($id === '') return false;
@@ -272,6 +379,7 @@ function slf_resolve_download_redirect($id, $user_agent = null) {
             if ($target === '') return false;
             if (!slf_is_bot_request($user_agent)) {
                 slf_increment_download_count($id);
+                slf_record_cloud_burst_hit($f);
             }
             return $target;
         }
@@ -1357,7 +1465,7 @@ function slf_output_frontend_css() {
       .hf-docs-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: <?php echo $bg; ?>; color: <?php echo $txt; ?>; border: 1px solid #e2e8f0; border-radius: <?php echo $rad; ?>; overflow: hidden; }
       .hf-docs-table th, .hf-docs-table td { padding: 13px 16px; text-align: left; border-bottom: 1px solid #e2e8f0; }
       .hf-docs-table th { background: #f1f5f9; color: <?php echo $txt; ?>; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
-      .hf-doc-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #ecfdf5; color: <?php echo $accent; ?>; }
+      .hf-doc-badge { display: inline-block; padding: 0; font-size: 0.85rem; font-weight: 600; background: transparent; color: <?php echo $accent; ?>; }
       .hf-doc-dl { display: inline-block; padding: 6px 14px; background: <?php echo $accent; ?>; color: #ffffff !important; border-radius: 6px; text-decoration: none !important; font-size: 0.85rem; font-weight: 600; }
       .slf-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-top: 14px; }
       .slf-card { background: <?php echo $bg; ?>; color: <?php echo $txt; ?>; border: 1px solid #e2e8f0; border-top: 4px solid <?php echo $accent; ?>; border-radius: <?php echo $rad; ?>; padding: 18px; display: flex; flex-direction: column; }
@@ -1451,9 +1559,9 @@ add_shortcode('starlight_files', function ($atts) {
         <p>No documents published yet.</p>
       <?php elseif ($theme === 'cards') : ?>
         <div class="slf-cards">
-          <?php foreach ($files as $f) : $cat_slug = strtolower($f['category'] ?? ''); $ext = strtoupper($f['file_ext'] ?: 'PDF'); ?>
+          <?php foreach ($files as $f) : $cat_slug = strtolower($f['category'] ?? ''); $ext = strtoupper($f['file_ext'] ?: 'PDF'); $tag_label = (!empty($f['project']) && $f['project'] !== 'Untagged') ? $f['project'] : ''; ?>
           <div class="slf-card slf-item" data-cat="<?php echo esc_attr($cat_slug); ?>">
-            <div class="slf-card-meta"><?php echo esc_html($f['date']); ?> &bull; <?php echo esc_html($f['project']); ?></div>
+            <div class="slf-card-meta"><?php echo esc_html($f['date']); ?><?php if ($tag_label !== '') : ?> &bull; <?php echo esc_html($tag_label); ?><?php endif; ?></div>
             <h4><?php if (!empty($f['pinned'])) : ?><span style="color:#d97706;">&#9733; </span><?php endif; ?><?php echo esc_html($f['title']); ?></h4>
             <div class="slf-card-foot">
               <span class="hf-doc-badge"><?php echo esc_html($f['category']); ?></span>
@@ -1479,12 +1587,12 @@ add_shortcode('starlight_files', function ($atts) {
         <table class="hf-docs-table">
           <thead><tr><th>Date</th><th>Document Title</th><th>Category</th><th>Tags</th><th>File</th></tr></thead>
           <tbody>
-            <?php foreach ($files as $f) : $cat_slug = strtolower($f['category'] ?? ''); $ext = strtoupper($f['file_ext'] ?: 'PDF'); ?>
+            <?php foreach ($files as $f) : $cat_slug = strtolower($f['category'] ?? ''); $ext = strtoupper($f['file_ext'] ?: 'PDF'); $tag_label = (!empty($f['project']) && $f['project'] !== 'Untagged') ? $f['project'] : ''; ?>
             <tr class="slf-item" data-cat="<?php echo esc_attr($cat_slug); ?>">
               <td><?php echo esc_html($f['date']); ?></td>
               <td><?php if (!empty($f['pinned'])) : ?><span title="Starred Document" style="color:#d97706;font-weight:700;">&#9733; </span><?php endif; ?><?php echo esc_html($f['title']); ?></td>
               <td><span class="hf-doc-badge"><?php echo esc_html($f['category']); ?></span></td>
-              <td><?php echo esc_html($f['project']); ?></td>
+              <td><?php echo esc_html($tag_label); ?></td>
               <td><a class="hf-doc-dl" href="<?php echo esc_url(slf_get_download_url($f)); ?>" target="_blank" rel="noopener"><?php echo esc_html($ext); ?></a><?php if (!empty($s['show_downloads'])) : ?><span class="slf-dl-count" style="font-size:0.78rem;color:#64748b;margin-left:6px;" title="Downloads">&#8595; <?php echo intval($f['downloads'] ?? 0); ?></span><?php endif; ?></td>
             </tr>
             <?php endforeach; ?>
@@ -1736,7 +1844,7 @@ function slf_render_settings_page() {
             $slug          = sanitize_title($fname) ?: ('feed-' . ($idx + 1));
             $override_mode = sanitize_key($feed_mode_posts[ $slug ] ?? '');
             if (!in_array($override_mode, array('direct', 'incremental', 'mirror'), true)) {
-                $override_mode = '';
+                $override_mode = 'direct';
             }
             $parsed_feeds[] = array(
                 'slug'      => $slug,
@@ -1760,8 +1868,12 @@ function slf_render_settings_page() {
         $settings['dropbox_token']         = sanitize_text_field(wp_unslash($_POST['dropbox_token'] ?? ''));
         $settings['onedrive_token']        = sanitize_text_field(wp_unslash($_POST['onedrive_token'] ?? ''));
         $settings['sync_freq']        = sanitize_key($_POST['sync_freq'] ?? 'hourly');
-        $new_sync_mode                = sanitize_key($_POST['sync_mode'] ?? 'direct');
-        $settings['sync_mode']        = in_array($new_sync_mode, array('direct', 'incremental', 'mirror'), true) ? $new_sync_mode : 'direct';
+        if (isset($_POST['sync_mode'])) {
+            $new_sync_mode         = sanitize_key($_POST['sync_mode']);
+            $settings['sync_mode'] = in_array($new_sync_mode, array('direct', 'incremental', 'mirror'), true) ? $new_sync_mode : 'direct';
+        } elseif (empty($settings['sync_mode']) || !in_array($settings['sync_mode'], array('direct', 'incremental', 'mirror'), true)) {
+            $settings['sync_mode'] = 'direct';
+        }
         $settings['folder_infer_cat'] = !empty($_POST['folder_infer_cat']) ? 1 : 0;
         $settings['show_downloads']   = !empty($_POST['show_downloads']) ? 1 : 0;
         $settings['theme']            = sanitize_key($_POST['theme'] ?? 'table');
@@ -1789,6 +1901,7 @@ function slf_render_settings_page() {
       <h1 class="wp-heading-inline">&#9733; Starlight &mdash; Settings &amp; Live Preview</h1>
       <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files')); ?>" class="page-title-action">&larr; Back to File List</a>
       <p style="color:#64748b;margin:4px 0 16px;">Shortcodes: <code>[starlight_files]</code> (Full Library) &bull; <code>[starlight_files starred="true"]</code> (Starred Highlights)</p>
+      <?php slf_render_cloud_burst_notice(); ?>
 
       <div style="background:#fff;padding:18px 20px;border:1px solid #ccd0d4;border-radius:6px;margin-bottom:14px;">
         <h2 style="margin-top:0;">1. Cloud &amp; Local Feeds</h2>
@@ -1798,20 +1911,20 @@ function slf_render_settings_page() {
         <p style="color:#64748b;font-size:12px;margin-top:6px;">One feed per line (<code>Feed Name | Folder URL</code>).<?php if (!empty($settings['feeds'])) : ?> Shortcodes: <?php foreach ($settings['feeds'] as $fd) : ?><code>[starlight_files feed="<?php echo esc_html($fd['slug']); ?>"]</code> <?php endforeach; endif; ?></p>
         <?php if (!empty($settings['feeds'])) : ?>
         <div style="margin-top:8px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-          <strong style="font-size:12px;display:block;margin-bottom:6px;">Per-Feed Sync Mode Override</strong>
+          <strong style="font-size:12px;display:block;margin-bottom:6px;">Feed Sync Mode</strong>
           <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-            <?php foreach ($settings['feeds'] as $fd) : $fm = $fd['sync_mode'] ?? ''; ?>
+            <?php foreach ($settings['feeds'] as $fd) : $fm = slf_resolve_feed_sync_mode($fd, $settings); ?>
               <label style="font-size:12px;">
                 <strong><?php echo esc_html($fd['name'] ?? $fd['slug']); ?>:</strong>
                 <select name="feed_sync_mode[<?php echo esc_attr($fd['slug']); ?>]" form="slf-settings-main-form" style="font-size:12px;">
-                  <option value="" <?php selected($fm, ''); ?>>Use Global Default</option>
-                  <option value="direct" <?php selected($fm, 'direct'); ?>>Direct Link</option>
+                  <option value="direct" <?php selected($fm, 'direct'); ?>>Direct Link (No Local Copy)</option>
                   <option value="incremental" <?php selected($fm, 'incremental'); ?>>Incremental (Keep Deleted)</option>
                   <option value="mirror" <?php selected($fm, 'mirror'); ?>>True Mirror (1:1 Sync)</option>
                 </select>
               </label>
             <?php endforeach; ?>
           </div>
+          <span style="display:block;color:#64748b;font-size:11.5px;margin-top:6px;">Updated files overwrite automatically via SHA-1 fingerprint; True Mirror only removes deleted files after a successful feed fetch.</span>
         </div>
         <?php endif; ?>
         <div style="margin-top:10px;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #15803d;border-radius:6px;font-size:12.5px;line-height:1.55;color:#14532d;">
@@ -1913,15 +2026,6 @@ function slf_render_settings_page() {
           <?php wp_nonce_field('slf_settings_form'); ?>
           <p><label><input type="checkbox" name="folder_infer_cat" value="1" <?php checked(!empty($settings['folder_infer_cat'])); ?>> Auto-infer Category from subfolder name</label></p>
           <p><label><input type="checkbox" name="show_downloads" value="1" <?php checked(!empty($settings['show_downloads'])); ?>> Show download counts on frontend</label></p>
-          <p>
-            <label><strong>Cloud Sync Mode:</strong></label> &nbsp;
-            <select name="sync_mode">
-              <option value="direct" <?php selected($settings['sync_mode'], 'direct'); ?>>Direct Link (No Local Copy)</option>
-              <option value="incremental" <?php selected($settings['sync_mode'], 'incremental'); ?>>Incremental (Add &amp; Overwrite Updates, Keep Deleted Files)</option>
-              <option value="mirror" <?php selected($settings['sync_mode'], 'mirror'); ?>>True Mirror (1:1 Sync &mdash; Add, Overwrite Updates &amp; Remove Deleted Files)</option>
-            </select>
-            <span style="display:block;color:#64748b;font-size:12px;margin-top:4px;">Applies to Google Drive, Dropbox &amp; OneDrive feeds. Updated files overwrite automatically via SHA-1 fingerprint; True Mirror only removes deleted files after a successful feed fetch.</span>
-          </p>
           <p>
             <label><strong>Layout Theme:</strong></label> &nbsp;
             <select name="theme">
@@ -2181,6 +2285,7 @@ function slf_render_admin_page() {
       <a href="<?php echo esc_url($clear_local_url); ?>" class="page-title-action" style="color:#b91c1c;border-color:#fca5a5;" onclick="return confirm('Permanently delete all local uploaded and manual files? Cloud-synced feeds will not be affected.');">Clear Local Files</a>
       <a href="<?php echo esc_url(admin_url('admin.php?page=starlight-files-settings')); ?>" class="page-title-action">Settings &amp; Feeds</a>
       <hr class="wp-header-end">
+      <?php slf_render_cloud_burst_notice(); ?>
 
       <div id="slf-bulk-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:100000;justify-content:flex-end;">
         <div style="background:#fff;width:460px;max-width:95vw;height:100%;padding:28px 24px;box-shadow:-8px 0 30px rgba(0,0,0,0.2);overflow-y:auto;box-sizing:border-box;">
@@ -2330,7 +2435,7 @@ function slf_render_admin_page() {
                 </div>
               </td>
               <td>
-                <div><span style="display:inline-block;background:#ecfdf5;color:#15803d;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;"><?php echo esc_html($f['category']); ?></span></div>
+                <div><span style="font-weight:600;color:#15803d;font-size:12px;"><?php echo esc_html($f['category']); ?></span></div>
                 <?php if (!empty($f['project']) && $f['project'] !== 'Untagged') : ?>
                   <div style="margin-top:4px;"><span style="display:inline-block;background:#f1f5f9;color:#334155;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;"><?php echo esc_html($f['project']); ?></span></div>
                 <?php endif; ?>
