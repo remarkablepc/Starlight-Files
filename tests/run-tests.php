@@ -116,6 +116,46 @@ $GLOBALS['slf_test_http_get']   = function () {
 slf_assert( slf_fetch_gdrive_public( array( 'url' => 'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrSt' ) ) === array(), 'Google Drive parser returns empty array on WP_Error' );
 slf_assert( slf_fetch_gdrive_public( array( 'url' => 'https://example.com/not-a-drive-link' ) ) === array(), 'Google Drive parser rejects non-folder URL' );
 
+// 8b. Google Drive recursive subfolder crawling, category inference & cycle guard.
+$GLOBALS['slf_test_transients'] = array();
+$GLOBALS['slf_test_options'][ SLF_SETTINGS_KEY ] = array( 'folder_infer_cat' => 1 );
+$gd_sub_calls = array();
+$GLOBALS['slf_test_http_get'] = function ( $url ) use ( &$gd_sub_calls ) {
+	$gd_sub_calls[] = $url;
+	if ( false !== strpos( $url, 'rootFolder12345' ) ) {
+		return array(
+			'response' => array( 'code' => 200 ),
+			'body'     => '<div class="flip-entry"><a href="https://drive.google.com/drive/folders/subBradley12345?usp=sharing"><div class="flip-entry-title">Bradley County</div></a></div>'
+				. '<div class="flip-entry"><a href="https://drive.google.com/drive/folders/subRiver1234567?usp=sharing"><div class="flip-entry-title">Project River</div></a></div>',
+		);
+	}
+	if ( false !== strpos( $url, 'subBradley12345' ) ) {
+		return array(
+			'response' => array( 'code' => 200 ),
+			'body'     => '<div class="flip-entry"><a href="https://drive.google.com/file/d/bradFile111/view?usp=drive_web"><div class="flip-entry-title">County Directory.pdf</div></a></div>'
+				. '<div class="flip-entry"><a href="https://drive.google.com/drive/folders/rootFolder12345?usp=sharing"><div class="flip-entry-title">Back To Root</div></a></div>',
+		);
+	}
+	if ( false !== strpos( $url, 'subRiver1234567' ) ) {
+		return array(
+			'response' => array( 'code' => 200 ),
+			'body'     => '<div class="flip-entry"><a href="https://drive.google.com/file/d/riverFile222/view?usp=drive_web"><div class="flip-entry-title">Project River Timeline.pdf</div></a></div>'
+				. '<div class="flip-entry"><a href="https://drive.google.com/file/d/bradFile111/view?usp=drive_web"><div class="flip-entry-title">County Directory.pdf</div></a></div>',
+		);
+	}
+	return array( 'response' => array( 'code' => 404 ), 'body' => '' );
+};
+$gd_rec_items = slf_fetch_gdrive_public( array( 'url' => 'https://drive.google.com/drive/folders/rootFolder12345', 'slug' => 'hiwassee', 'category' => 'Default Cat', 'project' => '' ) );
+slf_assert( count( $gd_rec_items ) === 2 && count( $gd_sub_calls ) === 3, 'Google Drive recurses into subfolders, dedupes files, and guards against cycles' );
+slf_assert( 'Bradley County' === ( $gd_rec_items[0]['category'] ?? '' ) && 'Project River' === ( $gd_rec_items[1]['category'] ?? '' ), 'Google Drive infers category from subfolder name when folder_infer_cat is enabled' );
+
+$GLOBALS['slf_test_transients'] = array();
+$GLOBALS['slf_test_options'][ SLF_SETTINGS_KEY ] = array( 'folder_infer_cat' => 0 );
+$gd_flat_items = slf_fetch_gdrive_public( array( 'url' => 'https://drive.google.com/drive/folders/rootFolder12345', 'slug' => 'hiwassee', 'category' => 'Default Cat', 'project' => '' ) );
+slf_assert( count( $gd_flat_items ) === 2 && 'Default Cat' === ( $gd_flat_items[0]['category'] ?? '' ) && 'Default Cat' === ( $gd_flat_items[1]['category'] ?? '' ), 'Google Drive falls back to feed default category when folder_infer_cat is disabled' );
+$GLOBALS['slf_test_options'][ SLF_SETTINGS_KEY ] = array();
+$GLOBALS['slf_test_transients'] = array();
+
 // 9. Dropbox API listing parser, folder filtering, pagination & error fallback.
 $GLOBALS['slf_test_transients'] = array();
 $dbx_calls = 0;
@@ -395,6 +435,155 @@ try {
 	$rm_tree( $tmp_mirror );
 	$GLOBALS['slf_test_upload_basedir'] = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
 }
+
+// 15. Per-file local delete & Clear All Local Files (preserves cloud-cache).
+$tmp_local = sys_get_temp_dir() . '/slf-test-local-' . uniqid();
+$GLOBALS['slf_test_upload_basedir'] = $tmp_local;
+try {
+	$agendas_dir = $tmp_local . '/starlight-files/Agendas';
+	$cc_dir      = $tmp_local . '/starlight-files/cloud-cache';
+	mkdir( $agendas_dir, 0777, true );
+	mkdir( $cc_dir, 0777, true );
+
+	$f1 = $agendas_dir . '/test1.pdf';
+	$f2 = $agendas_dir . '/test2.pdf';
+	$ck = $cc_dir . '/keep.pdf';
+	file_put_contents( $f1, 'PDF1' );
+	file_put_contents( $f2, 'PDF2' );
+	file_put_contents( $ck, 'CACHE-KEEP' );
+
+	$id1 = 'sync_' . md5( 'Agendas/test1.pdf' );
+	$id2 = 'sync_' . md5( 'Agendas/test2.pdf' );
+	$manual_arr = array(
+		array( 'id' => 'manual_1', 'source' => 'manual', 'title' => 'Manual One', 'file_url' => 'https://example.com/1.pdf' ),
+		array( 'id' => 'manual_2', 'source' => 'manual', 'title' => 'Manual Two', 'file_url' => 'https://example.com/2.pdf' ),
+	);
+	$meta_arr = array(
+		$id1 => array( 'category' => 'Agendas', 'pinned' => 1 ),
+		$id2 => array( 'category' => 'Agendas' ),
+	);
+	update_option( SLF_OPTION_KEY, $manual_arr );
+	update_option( SLF_META_KEY, $meta_arr );
+
+	$del_manual = slf_delete_local_file_by_id( 'manual_1', $manual_arr, $meta_arr );
+	slf_assert( true === $del_manual && 1 === count( $manual_arr ) && 'manual_2' === $manual_arr[0]['id'], 'slf_delete_local_file_by_id deletes manual entry' );
+
+	$del_f1 = slf_delete_local_file_by_id( $id1, $manual_arr, $meta_arr );
+	slf_assert( true === $del_f1 && ! file_exists( $f1 ) && ! isset( $meta_arr[ $id1 ] ), 'slf_delete_local_file_by_id deletes uploaded local file and its meta' );
+	slf_assert( file_exists( $f2 ), 'slf_delete_local_file_by_id leaves other local files untouched' );
+
+	$del_cloud = slf_delete_local_file_by_id( 'gd_xyz', $manual_arr, $meta_arr );
+	slf_assert( false === $del_cloud, 'slf_delete_local_file_by_id returns false for non-archived cloud ID' );
+
+	update_option( SLF_OPTION_KEY, $manual_arr );
+	update_option( SLF_META_KEY, $meta_arr );
+	$cleared = slf_clear_all_local_files();
+	$post_manual = get_option( SLF_OPTION_KEY, array() );
+	$post_meta   = get_option( SLF_META_KEY, array() );
+	slf_assert( 2 === $cleared && empty( $post_manual ) && ! file_exists( $f2 ) && ! isset( $post_meta[ $id2 ] ), 'slf_clear_all_local_files removes all manual and local uploaded files and sync_ meta' );
+	slf_assert( file_exists( $ck ), 'slf_clear_all_local_files preserves cloud-cache files' );
+} finally {
+	$rm_tree( $tmp_local );
+	$GLOBALS['slf_test_upload_basedir'] = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
+}
+
+// 16. Incremental same-filename re-upload supersedes orphan and migrates metadata + download count.
+$tmp_sup   = sys_get_temp_dir() . '/slf-supersede-test-' . getmypid();
+$sup_cache = $tmp_sup . '/starlight-files/cloud-cache';
+try {
+	$GLOBALS['slf_test_upload_basedir'] = $tmp_sup;
+	$GLOBALS['slf_test_options']        = array(
+		SLF_SETTINGS_KEY => array(
+			'sync_mode' => 'incremental',
+			'feeds'     => array(
+				array( 'slug' => 'hiwassee', 'name' => 'G', 'badge' => 'G', 'url' => 'https://drive.google.com/drive/folders/1SupFolder123456', 'category' => 'Docs', 'project' => '', 'sync_mode' => 'incremental' ),
+			),
+		),
+		SLF_OPTION_KEY   => array(),
+		SLF_META_KEY     => array(),
+	);
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function ( $url ) {
+		if ( false !== strpos( $url, 'embeddedfolderview' ) ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '<a href="https://drive.google.com/file/d/oldDriveId111/view"><div class="flip-entry-title">County Directory.pdf</div></a>',
+			);
+		}
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'OLD-PDF-BYTES' );
+	};
+	slf_run_mirror_sync();
+	$old_id   = 'gd_' . md5( 'oldDriveId111' );
+	$sup_meta = get_option( SLF_META_KEY, array() );
+	$old_path = $sup_cache . '/' . $sup_meta[ $old_id ]['mirror_file'];
+	$sup_meta[ $old_id ]['pinned']    = 1;
+	$sup_meta[ $old_id ]['category']  = 'Directories';
+	$sup_meta[ $old_id ]['downloads'] = 7;
+	update_option( SLF_META_KEY, $sup_meta );
+
+	// Delete old Drive ID and re-upload same filename with a new Drive ID.
+	$GLOBALS['slf_test_transients'] = array();
+	$GLOBALS['slf_test_http_get']   = function ( $url ) {
+		if ( false !== strpos( $url, 'embeddedfolderview' ) ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '<a href="https://drive.google.com/file/d/newDriveId222/view"><div class="flip-entry-title">County Directory.pdf</div></a>',
+			);
+		}
+		return array( 'response' => array( 'code' => 200 ), 'body' => 'NEW-PDF-BYTES' );
+	};
+	slf_run_mirror_sync();
+	$new_id     = 'gd_' . md5( 'newDriveId222' );
+	$post_sup   = get_option( SLF_META_KEY, array() );
+	$sup_files  = slf_get_files( false );
+	$new_path   = $sup_cache . '/' . ( $post_sup[ $new_id ]['mirror_file'] ?? '' );
+	slf_assert( count( $sup_files ) === 1 && $new_id === $sup_files[0]['id'], 'Incremental re-upload supersedes duplicate row with same filename' );
+	slf_assert( ! file_exists( $old_path ) && file_exists( $new_path ) && 'NEW-PDF-BYTES' === file_get_contents( $new_path ), 'Incremental re-upload deletes stale cached file and serves new bytes' );
+	slf_assert( 1 === ( $post_sup[ $new_id ]['pinned'] ?? 0 ) && 'Directories' === ( $post_sup[ $new_id ]['category'] ?? '' ) && 7 === ( $post_sup[ $new_id ]['downloads'] ?? 0 ), 'Incremental re-upload migrates star, category, and download count' );
+} finally {
+	$rm_tree( $tmp_sup );
+	$GLOBALS['slf_test_upload_basedir'] = sys_get_temp_dir() . '/slf-test-uploads-nonexistent';
+}
+
+// 17. Download counter (?slf_dl=ID), bot filtering, per-file/global reset & frontend toggle.
+$GLOBALS['slf_test_options'] = array(
+	SLF_SETTINGS_KEY => array( 'feeds' => array(), 'theme' => 'table', 'show_downloads' => 0 ),
+	SLF_OPTION_KEY   => array(
+		array( 'id' => 'dl_doc_1', 'date' => '2026-12-01', 'title' => 'Water Report', 'category' => 'Reports', 'project' => 'Project River', 'file_url' => 'https://example.com/water.pdf', 'file_ext' => 'PDF', 'pinned' => 0, 'hidden' => 0 ),
+		array( 'id' => 'dl_doc_2', 'date' => '2026-12-02', 'title' => 'City Map', 'category' => 'Maps', 'project' => 'Untagged', 'file_url' => 'https://example.com/map.pdf', 'file_ext' => 'PDF', 'pinned' => 0, 'hidden' => 0 ),
+	),
+	SLF_META_KEY     => array(
+		'dl_doc_1' => array( 'pinned' => 1, 'category' => 'Featured Reports' ),
+	),
+);
+$GLOBALS['slf_test_transients'] = array();
+$dl_url = slf_get_download_url( array( 'id' => 'dl_doc_1', 'file_url' => 'https://example.com/water.pdf' ) );
+slf_assert( false !== strpos( $dl_url, 'slf_dl=dl_doc_1' ), 'slf_get_download_url builds ?slf_dl= tracking URL' );
+
+$t1 = slf_resolve_download_redirect( 'dl_doc_1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0' );
+$t2 = slf_resolve_download_redirect( 'dl_doc_1', 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605.1' );
+$tb = slf_resolve_download_redirect( 'dl_doc_1', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' );
+$tu = slf_resolve_download_redirect( 'does_not_exist', 'Mozilla/5.0' );
+slf_assert( 'https://example.com/water.pdf' === $t1 && 'https://example.com/water.pdf' === $t2 && 'https://example.com/water.pdf' === $tb, 'slf_resolve_download_redirect returns target URL for browser and bot UAs' );
+slf_assert( 2 === slf_get_download_count( 'dl_doc_1' ), 'slf_resolve_download_redirect increments browser hits and skips bots' );
+slf_assert( false === $tu, 'slf_resolve_download_redirect returns false for unknown file ID' );
+
+$sc_off = $sc_cb( array( 'theme' => 'table' ) );
+slf_assert( false !== strpos( $sc_off, 'slf_dl=dl_doc_1' ) && false === strpos( $sc_off, 'slf-dl-count' ), 'Shortcode uses ?slf_dl= href and hides counts when show_downloads is off' );
+
+$GLOBALS['slf_test_options'][ SLF_SETTINGS_KEY ]['show_downloads'] = 1;
+$sc_on = $sc_cb( array( 'theme' => 'table' ) );
+slf_assert( false !== strpos( $sc_on, 'slf-dl-count' ) && false !== strpos( $sc_on, '&#8595; 2' ), 'Shortcode displays download count when show_downloads is enabled' );
+
+slf_resolve_download_redirect( 'dl_doc_2', 'Mozilla/5.0' );
+slf_reset_download_count( 'dl_doc_1' );
+slf_assert( 0 === slf_get_download_count( 'dl_doc_1' ) && 1 === slf_get_download_count( 'dl_doc_2' ), 'slf_reset_download_count resets only the target file' );
+
+slf_increment_download_count( 'dl_doc_1' );
+$reset_count = slf_reset_all_download_counts();
+$after_reset = get_option( SLF_META_KEY, array() );
+slf_assert( 2 === $reset_count && 0 === slf_get_download_count( 'dl_doc_1' ) && 0 === slf_get_download_count( 'dl_doc_2' ), 'slf_reset_all_download_counts zeroes all file counters' );
+slf_assert( 1 === ( $after_reset['dl_doc_1']['pinned'] ?? 0 ) && 'Featured Reports' === ( $after_reset['dl_doc_1']['category'] ?? '' ), 'slf_reset_all_download_counts preserves star and category metadata' );
 
 if ( $failed > 0 ) {
 	fwrite( STDERR, "Tests failed: {$failed} failed, {$passed} passed.\n" );

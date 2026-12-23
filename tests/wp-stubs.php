@@ -227,6 +227,11 @@ if ( ! function_exists( 'current_time' ) ) {
 		return 'Y-m-d' === $type ? '2026-12-20' : '2026-12-20 12:00:00';
 	}
 }
+if ( ! function_exists( 'home_url' ) ) {
+	function home_url( $path = '' ) {
+		return 'http://localhost/' . ltrim( (string) $path, '/' );
+	}
+}
 if ( ! function_exists( 'admin_url' ) ) {
 	function admin_url( $path = '' ) {
 		return 'http://localhost/wp-admin/' . ltrim( (string) $path, '/' );

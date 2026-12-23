@@ -3,11 +3,11 @@
 [![License: GPL v2+](https://img.shields.io/badge/License-GPLv2%2B-blue.svg)](https://www.gnu.org/licenses/gpl-2.0)
 [![WordPress](https://img.shields.io/badge/WordPress-6.0%2B-21759b.svg?logo=wordpress)](https://wordpress.org/)
 [![PHP](https://img.shields.io/badge/PHP-7.4%2B-777bb4.svg?logo=php)](https://www.php.net/)
-[![Release](https://img.shields.io/badge/version-2.12.0-green.svg)](https://github.com/remarkablepc/Starlight-Files/releases)
+[![Release](https://img.shields.io/badge/version-2.13.0-green.svg)](https://github.com/remarkablepc/Starlight-Files/releases)
 [![Sponsor @remarkablepc](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/remarkablepc?utm_source=starlight-files&utm_medium=readme&utm_campaign=sponsor)
 [![Donate PayPal](https://img.shields.io/badge/Donate-PayPal%20%2F%20Venmo-00457C?logo=paypal)](https://www.paypal.com/ncp/payment/EKH76RTYHH24S?utm_source=starlight-files&utm_medium=readme&utm_campaign=donate)
 
-> **Download:** [starlight-files.zip (v2.12.0)](https://github.com/remarkablepc/Starlight-Files/releases/latest/download/starlight-files.zip)  
+> **Download:** [starlight-files.zip (v2.13.0)](https://github.com/remarkablepc/Starlight-Files/releases/latest/download/starlight-files.zip)  
 > *Install using the `starlight-files.zip` release asset rather than GitHub's "Code -> Download ZIP" button, which extracts into `Starlight-Files-main` instead of `starlight-files`.*
 
 **Starlight Files** (**Star** for 1-click `★` pinned highlights + **Light** for its fast, zero-CPT footprint) is a lightweight, searchable public documents & records library for WordPress.
