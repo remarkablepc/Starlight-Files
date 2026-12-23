@@ -3,8 +3,8 @@
  * Plugin Name: Starlight Files
  * Plugin URI:  https://github.com/remarkablepc/Starlight-Files
  * Update URI:  https://github.com/remarkablepc/Starlight-Files
- * Description: Lightweight searchable documents & records library ([starlight_files]) with Google Drive, Dropbox, OneDrive & server folder sync, cloud-to-local mirroring, categories & tags, themes, and 1-click Ã¢Ëœâ€¦ highlights.
- * Version:     2.13.0
+ * Description: Lightweight searchable documents & records library ([starlight_files]) with Google Drive, Dropbox, OneDrive & server folder sync, cloud-to-local mirroring, categories & tags, themes, and 1-click starred highlights.
+ * Version:     2.13.1
  * Author:      RemarkablePC
  * Author URI:  https://remarkablepc.com/
  * License:     GPL-2.0-or-later
@@ -15,7 +15,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('SLF_VERSION', '2.13.0');
+define('SLF_VERSION', '2.13.1');
 define('SLF_PLUGIN_FILE', __FILE__);
 define('SLF_OPTION_KEY', 'starlight_files_items');
 define('SLF_META_KEY', 'starlight_files_sync_meta');
@@ -2354,7 +2354,7 @@ function slf_render_admin_page() {
               <option value="hide">Hide</option>
               <option value="unhide">Unhide</option>
               <option value="clear_cat">Clear Category (Uncategorized)</option>
-              <option value="clear_proj">Clear Tag (Untagged)</option>
+              <option value="clear_proj">Clear Tag</option>
               <option value="set_cat">Set Category &rarr;</option>
               <option value="set_proj">Set Tag &rarr;</option>
               <option value="reset_dl">Reset Download Count</option>
@@ -2421,7 +2421,7 @@ function slf_render_admin_page() {
           ?>
             <tr class="slf-admin-row" data-cat="<?php echo esc_attr(strtolower($f['category'] ?? '')); ?>" style="<?php echo $hidden ? 'opacity:0.5;' : ''; ?>">
               <th scope="row" class="check-column"><input type="checkbox" class="slf-row-cb" name="slf_ids[]" value="<?php echo esc_attr($f['id']); ?>"></th>
-              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="Ã¢Ëœâ€¦ Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
+              <td style="text-align:center;"><a href="<?php echo esc_url($pin_url); ?>" style="text-decoration:none;font-size:18px;color:<?php echo $pinned ? '#d97706' : '#94a3b8'; ?>;" title="Starred document"><?php echo $pinned ? '&#9733;' : '&#9734;'; ?></a></td>
               <td style="text-align:center;"><a href="<?php echo esc_url($hide_url); ?>" style="text-decoration:none;color:<?php echo $hidden ? '#b91c1c' : '#64748b'; ?>;" title="<?php echo $hidden ? 'Hidden (Click to show)' : 'Visible (Click to hide)'; ?>"><span class="dashicons <?php echo $hidden ? 'dashicons-hidden' : 'dashicons-visibility'; ?>"></span></a></td>
               <td><span title="<?php echo esc_attr($f['feed'] ?: $f['source']); ?>" style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:#fff;background:<?php echo esc_attr($b_color); ?>;"><?php echo esc_html($badge); ?></span></td>
               <td>
